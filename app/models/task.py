@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, func
+from sqlalchemy import JSON, DateTime, ForeignKey, String, Text, false, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -62,5 +62,23 @@ class Task(Base):
         server_default=func.now(),
         onupdate=func.now(),
     )
+
+    planned_date: Mapped[date | None]
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    project_id: Mapped[int | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="SET NULL")
+    )
+    previous_status: Mapped[str] = mapped_column(
+        String(20), default="todo", server_default="todo"
+    )
+    tags: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
+    subtasks: Mapped[list[dict]] = mapped_column(
+        JSON, default=list, server_default="[]"
+    )
+    repeat_rule: Mapped[str | None] = mapped_column(String(10))
+    next_created: Mapped[bool] = mapped_column(default=False, server_default=false())
+    reminder_minutes: Mapped[int | None]
+    sort_order: Mapped[float] = mapped_column(default=0, server_default="0")
 
     owner: Mapped[User] = relationship(back_populates="tasks")

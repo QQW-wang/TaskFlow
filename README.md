@@ -1,158 +1,52 @@
-# TaskFlow · 个人任务管理 API
+# TaskFlow 2.0 · 个人日程与任务管理
 
-一个面向 FastAPI 初学者的前后端分离练手项目。后端完整覆盖异步数据库、JWT 认证、依赖注入、参数校验、分页筛选、Alembic 迁移和自动化测试；前端使用原生 HTML/CSS/JavaScript，启动即可使用。
+Vue 3、TypeScript、Vite、FastAPI、SQLAlchemy 2.0。保留 v1 认证、任务和统计接口，增加工作空间、专注记录和数据库迁移。旧版 [构建笔记](docs/项目构建文档.md) 仅供了解最初的 FastAPI 实现。
 
-> 建议先阅读 [项目构建文档](docs/项目构建文档.md)，其中按“从零到一”的顺序解释了每个文件为什么这样写。
+## 开始使用
 
-## 技术栈
-
-| 层次 | 技术 |
-| --- | --- |
-| Web 框架 | FastAPI |
-| ORM | SQLAlchemy 2.0（异步） |
-| 数据库 | PostgreSQL + asyncpg |
-| 迁移 | Alembic |
-| 认证 | JWT（PyJWT）+ Argon2 |
-| 校验 | Pydantic v2 + pydantic-settings |
-| 测试 | pytest + pytest-asyncio + httpx + aiosqlite |
-| 前端 | 原生 HTML / CSS / JavaScript |
-
-## 功能
-
-- 用户注册、JSON 登录、Swagger 表单登录
-- 访问令牌鉴权，每个用户的数据完全隔离
-- 任务创建、列表、详情、更新、删除
-- 按状态筛选、关键词搜索、分页、排序
-- 任务统计与完成率
-- 健康检查、CORS、统一错误响应
-- 9 个后端自动化测试，不依赖本地 PostgreSQL
-
-## 快速开始
-
-### 1. 准备 PostgreSQL
-
-推荐使用 Docker：
-
-```powershell
-docker compose up -d db
-```
-
-如果本机已经安装 PostgreSQL，也可以手动创建数据库和用户：
-
-```sql
-CREATE USER taskflow WITH PASSWORD 'taskflow';
-CREATE DATABASE taskflow OWNER taskflow;
-```
-
-> 本机 5432 端口被占用时，使用 `POSTGRES_PORT=5433 docker compose up -d db`，并同步修改 `.env` 中的端口。
-
-### 2. 创建虚拟环境并安装依赖
-
-在项目根目录执行：
+推荐 Python 3.11+、Node.js 24。在仓库根目录执行下列命令。激活 Python 虚拟环境后再安装依赖。
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements-dev.txt
+npm --prefix frontend ci
+npm --prefix frontend run build
+python run_local.py
 ```
 
-如果 PowerShell 禁止执行脚本，可先执行：
+打开 [个人工作空间](http://127.0.0.1:8765/app/)，首次使用请注册。Windows 上完成安装和构建后也可以双击 `start.cmd`。仅监听回环地址，SQLite 数据、随机签名密钥放在被 Git 忽略的 `.local/`。此方式独立于 PostgreSQL，原有服务器账号不会自动复制过来。按 Ctrl+C 停止。
+
+## 升级已有 PostgreSQL 环境
+
+先备份数据库，沿用原有数据库地址和密钥。新环境可从 `.env.example` 创建 `.env`，执行 `python -c "import secrets; print(secrets.token_urlsafe(48))"` 生成 JWT_SECRET_KEY。可选用 `docker compose up -d db` 启动本地开发数据库。完成上面的依赖安装和前端构建后执行
 
 ```powershell
-Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+python -m alembic upgrade head
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-> 如果 `python -m venv .venv` 报 `ensurepip` 失败，通常是 Microsoft Store 版 Python 的 `venv` 组件不完整；请安装 python.org 的官方 Python 3.12/3.13，并勾选“Add python.exe to PATH”。
+- 工作空间位于 [8000/app/](http://127.0.0.1:8000/app/)，原有 [API 文档](http://127.0.0.1:8000/docs)、[健康检查](http://127.0.0.1:8000/health) 和根路径保持可用。
+- 前端热更新使用 `npm --prefix frontend run dev`，打开 Vite 输出的 /app/ 地址。开发代理转发 /api 到本机 8000。前后端分开部署时在构建前设 VITE_API_BASE（含 /api/v1，不带结尾斜杠），配置后端 CORS_ORIGINS。调整 API_V1_PREFIX 时同步修改前端。
+- 迁移 0002 保留旧任务。旧版没有完成时间，其已完成任务会出现在已完成清单，但不会虚构历史完成日期。降级会移除新字段、项目与专注记录，软删除任务也会重新可见。
+- 公开部署前请配置 HTTPS、独立数据库凭据、随机密钥、受限的跨域来源和登录限流。开发环境的示例配置只适用于本机。
 
-### 3. 配置环境变量
+## 使用方法
+
+- **收集与安排**　按 N 新建，按 / 在当前清单搜索。普通标题回车直接添加。试试「明天下午3点读书 #学习 !高」，识别出日期、优先级或标签后会打开详情供确认。规则解析支持今天、明天、后天及常用时刻。收集箱收纳没有项目和日期的任务。
+- **我的日程**　今天包含今天计划、今天到期、过期未完成及今天完成的任务。太阳按钮修改计划日期，保留截止时间。未来七天从明天开始。列表、看板和日历显示当前清单，切到全部任务即可查看完整月历。点击日期新建。拖动看板卡片调整状态和顺序，也可在详情中操作。
+- **详情**　管理项目、标签、子任务、优先级和重复周期。项目独立存表，标签和检查清单以任务内 JSON 保存。移除项目会保留任务。删除任务后可撤销，也可从回收站恢复或永久删除。
+- **重复和提醒**　首次完成时生成下一期，撤销完成不会删除已生成的任务，再次完成不会重复生成。每月按上期日期顺延，短月取月末。计划日期使用本地日历，截止时间转换为 UTC，重复截止时间按 UTC 递推。提醒由打开的页面检查，可在个人设置允许浏览器通知。关闭页面或浏览器暂停定时器时无法保证提醒送达。
+- **统计和专注**　按本地日期展示最近七天趋势、24 周完成热力图和当天专注分钟数。统计按未删除任务最近一次完成计算。计时器进度保存在当前浏览器，完成时记录到服务器。外观支持跟随系统、浅色与深色。
+- **适用规模**　前端按页获取当前用户的全部任务，在浏览器内切换视图、过滤与统计。面向个人清单，尚未针对超大数据量优化。
+
+## 验证
 
 ```powershell
-Copy-Item .env.example .env
-python -c "import secrets; print(secrets.token_urlsafe(48))"
+python -m pytest -q
+npm --prefix frontend test
+npm --prefix frontend run build
+node frontend/tests/smoke.mjs
 ```
 
-把生成的随机字符串填入 `.env` 的 `JWT_SECRET_KEY`。
-
-### 4. 执行数据库迁移
-
-```powershell
-alembic upgrade head
-```
-
-### 5. 启动后端
-
-```powershell
-uvicorn app.main:app --reload
-```
-
-- API 文档：<http://127.0.0.1:8000/docs>
-- 健康检查：<http://127.0.0.1:8000/health>
-
-### 6. 启动前端
-
-另开一个终端，在项目根目录执行：
-
-```powershell
-python -m http.server 5500 --directory frontend
-```
-
-打开 <http://127.0.0.1:5500>，注册账号后即可使用。
-
-## 运行测试
-
-```powershell
-pytest -q
-```
-
-测试使用内存 SQLite 和依赖覆盖，不会读写你的 PostgreSQL 数据库。
-
-## 目录结构
-
-```text
-taskflow/
-├── app/
-│   ├── api/
-│   │   ├── deps.py              # 当前用户、数据库会话等依赖
-│   │   └── v1/                  # auth / users / tasks 路由
-│   ├── core/
-│   │   ├── config.py            # 环境变量配置
-│   │   └── security.py          # 密码哈希、JWT
-│   ├── db/                      # 声明式基类、异步引擎与 Session
-│   ├── models/                  # SQLAlchemy ORM 模型
-│   ├── schemas/                 # Pydantic 请求 / 响应模型
-│   └── main.py                  # FastAPI 应用入口
-├── alembic/                     # 数据库迁移
-├── frontend/                    # 原生前端
-├── tests/                       # 异步接口测试
-├── docs/项目构建文档.md
-├── docker-compose.yml
-├── requirements.txt
-└── .env.example
-```
-
-## 常用接口
-
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| POST | `/api/v1/auth/register` | 注册 |
-| POST | `/api/v1/auth/login` | JSON 登录 |
-| POST | `/api/v1/auth/token` | OAuth2 表单登录（Swagger） |
-| GET | `/api/v1/users/me` | 当前用户 |
-| GET | `/api/v1/tasks` | 任务列表（status / keyword / page / page_size） |
-| POST | `/api/v1/tasks` | 创建任务 |
-| GET | `/api/v1/tasks/{id}` | 任务详情 |
-| PATCH | `/api/v1/tasks/{id}` | 更新任务 |
-| DELETE | `/api/v1/tasks/{id}` | 删除任务 |
-| GET | `/api/v1/tasks/stats` | 任务统计 |
-
-## 学习建议
-
-1. 先跑通项目，再用 Swagger 手动调用每一个接口。
-2. 阅读 `docs/项目构建文档.md`，按章节自己重写关键代码。
-3. 从“练习清单”里挑一个功能独立完成，例如标签、软删除或刷新令牌。
-4. 修改代码后先运行 `pytest -q`，再刷新 Swagger 验证接口。
-
-## 注意
-
-- `.env` 不要提交到 Git；`JWT_SECRET_KEY` 必须替换成随机值。
-- 本项目用于学习，默认允许本地前端跨域。生产部署还需要 HTTPS、反向代理、更严格的 CORS、限流和日志审计。
+后端测试使用内存 SQLite。最后一条在安装 Edge 的机器上使用临时 SQLite 和本机 18239 端口，执行注册、任务管理、移动端、主题、统计、完整一分钟计时和退出测试。截图位于 `.tmp/`。

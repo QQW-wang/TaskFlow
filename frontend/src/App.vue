@@ -1,0 +1,466 @@
+<script setup lang="ts">
+import { computed, ref, onMounted, onUnmounted, watchEffect } from 'vue'
+import {
+  Sun,
+  CalendarDays,
+  Inbox,
+  Layers,
+  Trash2,
+  ChartNoAxesColumn,
+  Timer,
+  Plus,
+  CheckCheck,
+  X,
+  Settings2,
+  LogOut,
+  PanelLeft,
+  Menu,
+  CheckCircle2,
+  CalendarClock,
+  PenLine,
+  Undo2,
+  OctagonAlert,
+} from '@lucide/vue'
+import {
+  api,
+  day,
+  due,
+  collect,
+  token,
+  signout,
+  type User,
+  type Task,
+  type Project,
+  type Session,
+} from './data'
+import Auth from './Auth.vue'
+import Editor from './Editor.vue'
+import Workspace from './Workspace.vue'
+import Insights from './Insights.vue'
+
+const nav = [
+  { name: '今天', icon: Sun },
+  { name: '明天', icon: CalendarClock },
+  { name: '未来七天', icon: CalendarDays },
+  { name: '收集箱', icon: Inbox },
+  { name: '全部任务', icon: Layers },
+  { name: '已完成', icon: CheckCircle2 },
+]
+const tools = [
+  { name: '专注', icon: Timer },
+  { name: '统计', icon: ChartNoAxesColumn },
+  { name: '回收站', icon: Trash2 },
+]
+const user = ref<User>(),
+  pending = ref(!!token()),
+  tasks = ref<Task[]>([]),
+  projects = ref<Project[]>([]),
+  sessions = ref<Session[]>([])
+const view = ref('今天'),
+  project = ref<number | null>(null),
+  editing = ref<Partial<Task>>(),
+  menu = ref(false),
+  fold = ref(false)
+const theme = ref(localStorage.getItem('tf-theme') || 'auto'),
+  modal = ref<HTMLDialogElement>(),
+  panel = ref('')
+const form = ref({ name: '', color: '#7965ee', id: 0 }),
+  err = ref(''),
+  message = ref(''),
+  undo = ref<() => void>()
+const now = ref(Date.now()),
+  today = computed(() => day(now.value)),
+  loading = ref(false)
+const current = computed(() => projects.value.find((p) => p.id === project.value))
+const active = computed(() => tasks.value.filter((t) => !t.deleted_at))
+const showingTool = computed(() => !project.value && ['统计', '专注'].includes(view.value))
+const title = computed(() => current.value?.name || view.value)
+let timer: number,
+  toast: number,
+  request = 0
+watchEffect(() => {
+  document.documentElement.dataset.theme = theme.value
+  localStorage.setItem('tf-theme', theme.value)
+})
+function navigate(name: string, id: number | null = null) {
+  view.value = name
+  project.value = id
+  menu.value = false
+}
+function belongs(t: Task, name: string) {
+  if (t.deleted_at) return name === '回收站'
+  const d = due(t),
+    p = t.planned_date,
+    start = today.value,
+    tomorrow = day(now.value, 1)
+  switch (name) {
+    case '今天':
+      return (
+        p === start ||
+        d === start ||
+        !!(t.status !== 'done' && ((d && d < start) || (p && p < start))) ||
+        !!(t.completed_at && day(t.completed_at) === start)
+      )
+    case '明天':
+      return d === tomorrow || p === tomorrow
+    case '未来七天':
+      return [p, d].some((x) => x && x >= tomorrow && x <= day(now.value, 7))
+    case '收集箱':
+      return !t.project_id && !p && !d
+    case '已完成':
+      return t.status === 'done'
+    case '全部任务':
+      return true
+    default:
+      return false
+  }
+}
+const visible = computed(() =>
+  tasks.value.filter((t) =>
+    project.value ? !t.deleted_at && t.project_id === project.value : belongs(t, view.value),
+  ),
+)
+function count(n: string) {
+  return tasks.value.filter((t) => belongs(t, n) && (t.status !== 'done' || n === '已完成')).length
+}
+function notify(text: string, action?: () => void) {
+  message.value = text
+  undo.value = action
+  clearTimeout(toast)
+  toast = window.setTimeout(() => (message.value = ''), action ? 7000 : 5000)
+}
+function warn(e: unknown) {
+  notify(e instanceof Error ? e.message : String(e))
+}
+async function reload() {
+  const rev = ++request
+  loading.value = true
+  try {
+    const [a, b, p, f] = await Promise.all([
+      collect(),
+      collect(true),
+      api<Project[]>('/projects'),
+      api<Session[]>('/focus'),
+    ])
+    if (request === rev) {
+      tasks.value = a.concat(b)
+      projects.value = p
+      sessions.value = f
+    }
+  } catch (e) {
+    warn(e)
+  } finally {
+    if (request === rev) loading.value = false
+  }
+}
+async function login(u: User) {
+  user.value = u
+  await reload()
+}
+async function mutate(
+  path: string,
+  method: string,
+  data: unknown,
+  msg: string,
+  action?: () => void,
+) {
+  try {
+    await api(path, method, data)
+    editing.value = undefined
+    notify(msg, action)
+    await reload()
+  } catch (e) {
+    warn(e)
+  }
+}
+function restore(id: number) {
+  return mutate('/tasks/' + id + '/restore', 'POST', undefined, '任务已恢复')
+}
+function remove(id: number) {
+  return mutate('/tasks/' + id, 'DELETE', undefined, '已移到回收站', () => restore(id))
+}
+function patch(t: Task, data: Partial<Task>) {
+  const undoData = Object.fromEntries(Object.keys(data).map((k) => [k, t[k as keyof Task]]))
+  const again = data.status === 'done' && t.repeat_rule
+  return mutate(
+    '/tasks/' + t.id,
+    'PATCH',
+    data,
+    again ? '已完成，下一期会保留' : '已更新任务',
+    () => mutate('/tasks/' + t.id, 'PATCH', undoData, '已撤销'),
+  )
+}
+function openEditor(seed: Partial<Task> = {}) {
+  const p =
+    view.value === '今天'
+      ? today.value
+      : ['明天', '未来七天'].includes(view.value)
+        ? day(now.value, 1)
+        : null
+  editing.value = { planned_date: p, project_id: project.value, ...seed }
+}
+function saved() {
+  editing.value = undefined
+  notify('任务已保存')
+  reload()
+}
+function show(which: string, p?: Project) {
+  panel.value = which
+  menu.value = false
+  err.value = ''
+  form.value = p ? { ...p } : { name: '', color: '#7965ee', id: 0 }
+  modal.value?.showModal()
+}
+let confirmFn: () => void
+function confirm(msg: string, fn: () => void) {
+  confirmFn = fn
+  show(msg)
+}
+async function saveProject() {
+  const { name, color, id } = form.value
+  try {
+    const p = await api<Project>(id ? '/projects/' + id : '/projects', id ? 'PUT' : 'POST', {
+      name,
+      color,
+    })
+    modal.value?.close()
+    await reload()
+    navigate('项目', p.id)
+  } catch (e) {
+    err.value = (e as Error).message
+  }
+}
+function deleteProject() {
+  const id = project.value
+  confirm('移除项目？任务会保留在全部任务中。', () => {
+    navigate('全部任务')
+    mutate('/projects/' + id, 'DELETE', null, '项目已移除')
+  })
+}
+function keyboard(e: KeyboardEvent) {
+  if (
+    !user.value ||
+    editing.value ||
+    modal.value?.open ||
+    e.ctrlKey ||
+    e.metaKey ||
+    e.altKey ||
+    /INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName)
+  )
+    return
+  if (e.key === 'Escape') menu.value = false
+  if (e.key.toLowerCase() === 'n') {
+    e.preventDefault()
+    openEditor()
+  }
+  if (e.key === '/') {
+    e.preventDefault()
+    document.querySelector<HTMLInputElement>('#search')?.focus()
+  }
+}
+function tick() {
+  now.value = Date.now()
+  for (const t of active.value) {
+    if (t.status === 'done' || !t.due_date || t.reminder_minutes === null) continue
+    const delta = now.value - Date.parse(t.due_date) + t.reminder_minutes * 60000
+    const k = ['tf-notified', t.owner_id, t.id, t.due_date, t.reminder_minutes].join('-')
+    if (delta >= 0 && delta < 60000 && !sessionStorage.getItem(k)) {
+      sessionStorage.setItem(k, '1')
+      notify('任务提醒 · ' + t.title)
+      if ('Notification' in window && Notification.permission === 'granted') {
+        try {
+          new Notification('TaskFlow', { body: t.title })
+        } catch {}
+      }
+    }
+  }
+}
+function enable() {
+  if (!('Notification' in window)) {
+    err.value = '当前浏览器仅支持页内提醒'
+    return
+  }
+  Notification.requestPermission().then(
+    (r) => (err.value = r === 'granted' ? '已开启浏览器通知' : '仍使用页内提醒'),
+  )
+}
+onMounted(async () => {
+  document.addEventListener('keydown', keyboard)
+  timer = window.setInterval(tick, 15000)
+  if (token())
+    try {
+      await login(await api<User>('/users/me'))
+    } catch (e) {
+      warn(e)
+    } finally {
+      pending.value = false
+    }
+})
+onUnmounted(() => {
+  clearInterval(timer)
+  clearTimeout(toast)
+  document.removeEventListener('keydown', keyboard)
+})
+</script>
+<template>
+  <div v-if="pending" class="center">正在打开工作空间…</div>
+  <Auth v-else-if="!user" @login="login" />
+  <div v-else class="shell" :class="{ menu, fold }">
+    <button v-if="menu" class="shade" aria-label="关闭菜单" @click="menu = false"></button>
+    <aside>
+      <header>
+        <strong class="brand"><CheckCheck />TaskFlow</strong
+        ><button class="desktop" aria-label="折叠导航" @click="fold = true"><PanelLeft /></button
+        ><button class="mobile" @click="menu = false"><X /></button>
+      </header>
+      <nav>
+        <small>我的日程</small>
+        <button v-for="n in nav" :class="{ chosen: view === n.name }" @click="navigate(n.name)">
+          <component :is="n.icon" />{{ n.name }}<span>{{ count(n.name) || '' }}</span>
+        </button>
+        <small
+          >项目<button aria-label="新建项目" @click="show('项目')"><Plus /></button
+        ></small>
+        <button v-if="!projects.length" @click="show('项目')"><Plus />添加项目</button>
+        <button
+          v-for="p in projects"
+          :class="{ chosen: p.id === project }"
+          @click="navigate('项目', p.id)"
+        >
+          <i :style="{ background: p.color }"></i>{{ p.name }}
+        </button>
+        <small>工具</small>
+        <button v-for="n in tools" :class="{ chosen: view === n.name }" @click="navigate(n.name)">
+          <component :is="n.icon" />{{ n.name }}
+        </button>
+      </nav>
+      <button class="account" @click="show('个人设置')">
+        <b>{{ user.username[0].toUpperCase() }}</b><span>{{ user.username }}</span
+        ><Settings2 />
+      </button>
+    </aside>
+    <main class="work">
+      <header class="top">
+        <button class="mobile" aria-label="菜单" @click="menu = true"><Menu /></button>
+        <button v-if="fold" class="desktop" @click="fold = false" aria-label="展开导航">
+          <PanelLeft />
+        </button>
+        <b>{{ title }}</b><button
+          v-if="current"
+          aria-label="编辑项目"
+          @click="show('项目', current)"
+        >
+          <PenLine />
+        </button>
+        <button class="primary" @click="openEditor()"><Plus />新建任务<kbd>N</kbd></button>
+      </header>
+      <Insights
+        v-show="showingTool"
+        :mode="view"
+        :tasks="active"
+        :sessions="sessions"
+        :now="now"
+        :user="user.id"
+        @refresh="reload"
+        @notify="notify"
+      />
+      <Workspace
+        v-if="!showingTool"
+        :key="view + '-' + project"
+        :view="view"
+        :title="title"
+        :project="project"
+        :projects="projects"
+        :tasks="visible"
+        :now="now"
+        :loading="loading"
+        @edit="openEditor"
+        @patch="patch"
+        @save="saved"
+        @restore="restore"
+        @remove="remove"
+        @error="warn"
+        @purge="
+          (id) =>
+            confirm('永久删除这项任务？此操作无法撤销。', () =>
+              mutate('/tasks/' + id + '/purge', 'DELETE', null, '已永久删除'),
+            )
+        "
+      />
+    </main>
+    <footer class="dock">
+      <button @click="navigate('今天')"><Sun />今天</button
+      ><button @click="navigate('全部任务')"><Layers />全部</button
+      ><button aria-label="新任务" class="primary" @click="openEditor()"><Plus /></button
+      ><button @click="navigate('专注')"><Timer />专注</button
+      ><button @click="show('个人设置')"><Settings2 />我的</button>
+    </footer>
+    <Editor
+      v-if="editing"
+      :task="editing"
+      :projects="projects"
+      @saved="saved"
+      @close="editing = undefined"
+      @remove="remove"
+    />
+    <dialog ref="modal" class="small-dialog">
+      <header>
+        <h2>{{ panel }}</h2>
+        <button aria-label="关闭" @click="modal?.close()"><X /></button>
+      </header>
+      <template v-if="panel === '个人设置'">
+        <p>{{ user.username }} · {{ user.email }}</p>
+        <label
+          >外观<select v-model="theme">
+            <option value="auto">跟随系统</option>
+            <option value="light">浅色</option>
+            <option value="dark">深色</option>
+          </select></label
+        >
+        <button @click="enable">开启浏览器通知（页面打开时）</button>
+        <small>快捷键　N 新建任务　/ 搜索　Esc 关闭</small>
+        <button class="danger" @click="signout"><LogOut />退出登录</button>
+      </template>
+      <form v-else-if="panel === '项目'" @submit.prevent="saveProject">
+        <label
+          >名称<input required maxlength="50" v-model="form.name" placeholder="例如 学习计划"
+        /></label>
+        <label>颜色<input type="color" v-model="form.color" /></label>
+        <footer>
+          <button type="button" class="danger" v-if="form.id" @click="deleteProject">
+            移除项目</button
+          ><button class="primary">保存项目</button>
+        </footer>
+      </form>
+      <footer v-else>
+        <button @click="modal?.close()">取消</button
+        ><button
+          class="danger"
+          @click="
+            () => {
+              modal?.close()
+              confirmFn()
+            }
+          "
+        >
+          <OctagonAlert />确认
+        </button>
+      </footer>
+      <small role="status">{{ err }}</small>
+    </dialog>
+  </div>
+  <div class="toast" v-if="message" role="status">
+    {{ message
+    }}<button
+      v-if="undo"
+      @click="
+        () => {
+          message = ''
+          undo?.()
+        }
+      "
+    >
+      <Undo2 />撤销</button
+    ><button aria-label="关闭提示" @click="message = ''"><X /></button>
+  </div>
+</template>

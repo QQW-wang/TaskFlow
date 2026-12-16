@@ -1,0 +1,125 @@
+// Run only against a disposable local database.
+import { chromium } from 'playwright-core'
+import assert from 'node:assert/strict'
+import { spawn, execFileSync } from 'node:child_process'
+import { mkdirSync, existsSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+mkdirSync('.tmp', { recursive: true })
+const python =
+  ['.venv/Scripts/python.exe', '../.venv/Scripts/python.exe'].find((p) => existsSync(p)) || 'python'
+const run = {
+  windowsHide: true,
+  env: {
+    ...process.env,
+    DATABASE_URL: 'sqlite+aiosqlite:///./.tmp/' + randomUUID() + '.sqlite3',
+    JWT_SECRET_KEY: randomUUID(),
+  },
+}
+execFileSync(python, ['-m', 'alembic', 'upgrade', 'head'], run)
+const browser = await chromium.launch({ channel: 'msedge', headless: true })
+const server = spawn(
+  python,
+  ['-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '18239'],
+  { ...run, stdio: 'inherit' },
+)
+try {
+  const url = 'http://127.0.0.1:18239/app/'
+  for (let i = 0; i < 80; i++) {
+    if (server.exitCode !== null) throw Error('Test server stopped')
+    await new Promise((r) => setTimeout(r, 250))
+    if (
+      await fetch(url, { signal: AbortSignal.timeout(500) })
+        .then((r) => r.ok)
+        .catch(() => false)
+    )
+      break
+  }
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+  page.setDefaultTimeout(5000)
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  const click = (text) => page.getByText(text, { exact: true }).first().click()
+  const btn = (name) => page.getByRole('button', { name, exact: true }).first().click()
+  const fill = (name, value) => page.getByLabel(name, { exact: true }).first().fill(value)
+  const snap = async (file) => {
+    await page.screenshot({ path: '.tmp/' + file + '.png' })
+  }
+  await page.goto(url)
+  await snap('login')
+  await click('还没有账号？免费注册')
+  const id = Date.now()
+  await fill('邮箱', 'test' + id + '@example.org')
+  await fill('用户名', '体验用户' + id)
+  await page.locator('[type=password]').first().fill('practice123')
+  await fill('确认密码', 'practice123')
+  await btn('注册并登录')
+  await click('添加项目')
+  await fill('名称', '课程设计')
+  await btn('保存项目')
+  await page.locator('.banner h1').getByText('课程设计').waitFor()
+  await page.locator('nav button').first().click()
+  const quick = page.locator('.quick input')
+  for (const name of ['整理下周的读书清单', '给项目补充 README', '完成登录页适配']) {
+    await quick.fill(name)
+    await quick.press('Enter')
+    await page.locator('.task strong').getByText(name).waitFor()
+  }
+  await btn('完成整理下周的读书清单')
+  await page.locator('.done').waitFor()
+  await quick.fill('今天09:00 复习异步编程 #学习 !高')
+  await quick.press('Enter')
+  await page.getByLabel('所属项目').selectOption({ label: '课程设计' })
+  await page.getByPlaceholder('输入子任务后按回车').fill('整理笔记')
+  await btn('保存任务')
+  await page.locator('.task strong').getByText('复习异步编程').waitFor()
+  await page.mouse.move(1, 1)
+  await page.locator('.toast button').last().click()
+  await snap('workspace')
+  await click('看板')
+  await page.locator('.board .task').first().dragTo(page.locator('.board section').nth(1))
+  await page.locator('.in_progress').waitFor()
+  await click('日历')
+  await page.locator('.calendar').waitFor()
+  await click('列表')
+  await page.getByLabel('移到回收站', { exact: true }).first().click()
+  await page.getByText('已移到回收站', { exact: false }).waitFor()
+  await page.locator('.task').nth(3).waitFor({ state: 'detached' })
+  await click('撤销')
+  await page.getByText('任务已恢复', { exact: false }).waitFor()
+  await page.locator('.task').nth(3).waitFor()
+  await page.reload()
+  await page.locator('.task').nth(3).waitFor()
+  await page.setViewportSize({ width: 375, height: 800 })
+  await click('我的')
+  await page.getByLabel('外观').selectOption('dark')
+  await btn('关闭')
+  await page.waitForTimeout(300)
+  await snap('mobile')
+  for (const width of [320, 375, 768, 1024]) {
+    await page.setViewportSize({ width, height: 800 })
+    for (const name of ['看板', '日历', '列表']) {
+      await click(name)
+      assert.ok(
+        await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        width + name,
+      )
+    }
+  }
+  await click('统计')
+  await page.locator('.heat span').first().waitFor()
+  await click('专注')
+  await click('1 分')
+  await click('开始专注')
+  await click('暂停')
+  await click('重置')
+  await click('开始专注')
+  await page.getByText('今天已专注 1 分钟').waitFor({ timeout: 70000 })
+  await page.locator('.account').click()
+  await btn('退出登录')
+  await btn('还没有账号？免费注册')
+  assert.deepEqual(errors, [])
+  console.log('Smoke OK')
+} finally {
+  server.kill()
+  await browser.close()
+}

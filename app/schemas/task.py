@@ -1,13 +1,38 @@
 """任务相关的请求 / 响应模型。"""
 
-from datetime import datetime
+from datetime import date, datetime, timezone
+from typing import Annotated, Literal
+
+from pydantic import AwareDatetime, StringConstraints, field_serializer
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.task import TaskPriority, TaskStatus
 
 
-class TaskBase(BaseModel):
+Label = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=30)
+]
+
+
+class CheckItem(BaseModel):
+    title: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
+    ]
+    done: bool = False
+
+
+class Planning(BaseModel):
+    project_id: int | None = Field(None, gt=0)
+    planned_date: date | None = None
+    tags: list[Label] = Field(default_factory=list, max_length=20)
+    subtasks: list[CheckItem] = Field(default_factory=list, max_length=100)
+    repeat_rule: Literal["daily", "weekly", "monthly"] | None = None
+    reminder_minutes: int | None = Field(None, ge=0, le=10080)
+    sort_order: float = Field(0, allow_inf_nan=False)
+
+
+class TaskBase(Planning):
     title: str = Field(min_length=1, max_length=200, examples=["完成 FastAPI 练习"])
     description: str | None = Field(default=None, max_length=5000)
     status: TaskStatus = TaskStatus.TODO
@@ -24,17 +49,17 @@ class TaskBase(BaseModel):
 
 
 class TaskCreate(TaskBase):
-    pass
+    due_date: AwareDatetime | None = None
 
 
-class TaskUpdate(BaseModel):
+class TaskUpdate(Planning):
     """PATCH 请求：只传需要修改的字段。"""
 
     title: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=5000)
     status: TaskStatus | None = None
     priority: TaskPriority | None = None
-    due_date: datetime | None = None
+    due_date: AwareDatetime | None = None
 
     @field_validator("title")
     @classmethod
@@ -54,6 +79,17 @@ class TaskRead(TaskBase):
     owner_id: int
     created_at: datetime
     updated_at: datetime
+    previous_status: TaskStatus
+    completed_at: datetime | None
+    deleted_at: datetime | None
+
+    @field_serializer(
+        "created_at", "updated_at", "due_date", "completed_at", "deleted_at"
+    )
+    def utc_time(self, value: datetime | None) -> datetime | None:
+        if value and value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value
 
 
 class TaskList(BaseModel):

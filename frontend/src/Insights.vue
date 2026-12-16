@@ -1,0 +1,192 @@
+<script setup lang="ts">
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { Play, Pause, RotateCcw, Timer } from '@lucide/vue'
+import { api, day, pad, type Session, type Task } from './data'
+const props = defineProps<{
+  tasks: Task[]
+  sessions: Session[]
+  mode: string
+  now: number
+  user: number
+}>()
+const emit = defineEmits<{ refresh: []; notify: [string] }>()
+const dates = computed(() => {
+  const counts = new Map<string, number>()
+  for (const t of props.tasks)
+    if (t.completed_at) {
+      const k = day(t.completed_at)
+      counts.set(k, (counts.get(k) || 0) + 1)
+    }
+  return Array.from({ length: 168 }, (_, i) => {
+    const k = day(props.now, i - 167)
+    return { date: k, n: counts.get(k) || 0 }
+  })
+})
+const week = computed(() => dates.value.slice(-7))
+const peak = computed(() => Math.max(1, ...week.value.map((x) => x.n)))
+const focus = computed(() =>
+  props.sessions
+    .filter((s) => day(s.finished_at) === day(props.now))
+    .reduce((a, s) => a + s.minutes, 0),
+)
+const id = 'tf-clock-' + props.user
+const minutes = ref(25),
+  seconds = ref(1500),
+  end = ref(0),
+  task = ref<number | null>(null),
+  saving = ref(false)
+let timer: number
+function store() {
+  localStorage.setItem(id, JSON.stringify([minutes.value, seconds.value, end.value, task.value]))
+}
+function reset() {
+  end.value = 0
+  seconds.value = minutes.value * 60
+  store()
+}
+function toggle() {
+  end.value = end.value ? 0 : Date.now() + seconds.value * 1000
+  store()
+}
+async function tick() {
+  if (!end.value || saving.value) return
+  seconds.value = Math.max(0, Math.ceil((end.value - Date.now()) / 1000))
+  if (seconds.value > 0) return
+  saving.value = true
+  end.value = 0
+  const finish = async () => {
+    try {
+      await api('/focus', 'POST', { minutes: minutes.value, task_id: task.value })
+      emit('notify', '专注完成，休息一下吧！')
+      emit('refresh')
+      reset()
+    } catch {
+      seconds.value = 0
+      emit('notify', '记录未保存，请重新尝试或重置计时器')
+    } finally {
+      saving.value = false
+      store()
+    }
+  }
+  if (navigator.locks) {
+    await navigator.locks.request(id, async () => {
+      if (
+        localStorage.getItem(id) &&
+        JSON.parse(localStorage.getItem(id)!)[1] === minutes.value * 60 &&
+        !JSON.parse(localStorage.getItem(id)!)[2]
+      ) {
+        reset()
+        saving.value = false
+        return
+      }
+      await finish()
+    })
+  } else await finish()
+}
+function restore() {
+  const raw = localStorage.getItem(id)
+  if (raw) [minutes.value, seconds.value, end.value, task.value] = JSON.parse(raw)
+}
+function sync(e: StorageEvent) {
+  if (e.key === id) restore()
+}
+onMounted(() => {
+  restore()
+  timer = window.setInterval(tick, 500)
+  window.addEventListener('storage', sync)
+})
+onUnmounted(() => {
+  clearInterval(timer)
+  window.removeEventListener('storage', sync)
+})
+watch(
+  () => props.tasks,
+  (ts) => {
+    if (task.value && !ts.some((t) => t.id === task.value)) task.value = null
+  },
+)
+</script>
+<template>
+  <div class="content">
+    <template v-if="mode === '统计'">
+      <h1>效率报告</h1>
+      <div class="metrics">
+        <article>
+          今日完成<strong>{{ week.at(-1)?.n }}</strong>
+        </article>
+        <article>
+          近七天完成<strong>{{ week.reduce((a, b) => a + b.n, 0) }}</strong>
+        </article>
+        <article>
+          今日专注（分钟）<strong>{{ focus }}</strong>
+        </article>
+      </div>
+      <section class="box">
+        <h2>近七天完成趋势</h2>
+        <div class="bars">
+          <div v-for="d in week">
+            <b>{{ d.n }}</b><i :style="{ height: (d.n / peak) * 130 + 'px' }"></i
+            ><small>{{ d.date.slice(-5) }}</small>
+          </div>
+        </div>
+      </section>
+      <section class="box">
+        <header>
+          <h2>任务热力图</h2>
+          <small>最近 24 周 · 每日完成量</small>
+        </header>
+        <div class="heat">
+          <span
+            v-for="d in dates"
+            :title="d.date + ' · ' + d.n + ' 项'"
+            :style="{
+              backgroundColor: d.n
+                ? 'color-mix(in srgb,var(--a) ' + Math.min(100, 25 + d.n * 15) + '%,var(--soft))'
+                : 'var(--soft)',
+            }"
+          ></span>
+        </div>
+        <small>{{ dates[0].date }}　至　{{ dates.at(-1)?.date }}　·　颜色越深，完成越多</small>
+      </section>
+    </template>
+    <section v-else class="box focus">
+      <h2><Timer /> 番茄专注</h2>
+      <p>今天已专注 {{ focus }} 分钟</p>
+      <select aria-label="关联任务" v-model="task" :disabled="!!end || saving">
+        <option :value="null">自由专注</option>
+        <option v-for="t in tasks" :value="t.id">{{ t.title }}</option>
+      </select>
+      <div
+        class="dial"
+        :style="{
+          background:
+            'conic-gradient(var(--a) ' + 100 * (1 - seconds / (60 * minutes)) + '%, var(--soft) 0)',
+        }"
+      >
+        <b>{{ pad(Math.floor(seconds / 60)) }}:{{ pad(seconds % 60) }}</b>
+      </div>
+      <div class="inline">
+        <button
+          v-for="m in [1, 15, 25, 45]"
+          :disabled="!!end || saving"
+          :class="{ accent: m === minutes }"
+          @click="
+            () => {
+              minutes = m
+              reset()
+            }
+          "
+        >
+          {{ m }} 分
+        </button>
+      </div>
+      <div class="inline">
+        <button class="primary" :disabled="saving" @click="toggle">
+          <Pause v-if="end" /><Play v-else />{{
+            end ? '暂停' : seconds ? '开始专注' : '重试保存'
+          }}</button
+        ><button @click="reset" :disabled="saving"><RotateCcw />重置</button>
+      </div>
+    </section>
+  </div>
+</template>

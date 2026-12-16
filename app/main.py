@@ -5,6 +5,8 @@
 """
 
 import logging
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
@@ -42,7 +44,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 app = FastAPI(
     title=settings.app_name,
     description=DESCRIPTION,
-    version="1.0.0",
+    version="2.0.0",
     lifespan=lifespan,
     openapi_tags=[
         {"name": "系统", "description": "健康检查与项目入口"},
@@ -67,7 +69,7 @@ app.include_router(api_router, prefix=settings.api_v1_prefix)
 async def root() -> dict[str, str]:
     return {
         "name": settings.app_name,
-        "version": "1.0.0",
+        "version": "2.0.0",
         "docs": "/docs",
         "health": "/health",
     }
@@ -84,3 +86,8 @@ async def health_check(db: DbSession) -> dict[str, str]:
             detail="数据库连接失败",
         ) from exc
     return {"status": "ok", "database": "up"}
+
+
+frontend = Path(__file__).resolve().parents[1] / "frontend" / "dist"
+if frontend.is_dir():
+    app.mount("/app", StaticFiles(directory=frontend, html=True), name="workspace")
