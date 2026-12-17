@@ -20,6 +20,7 @@ import {
   PenLine,
   Undo2,
   OctagonAlert,
+  MessagesSquare,
 } from '@lucide/vue'
 import {
   api,
@@ -36,6 +37,7 @@ import {
 import Auth from './Auth.vue'
 import Editor from './Editor.vue'
 import Workspace from './Workspace.vue'
+import QQInbox from './QQInbox.vue'
 import Insights from './Insights.vue'
 
 const nav = [
@@ -47,6 +49,7 @@ const nav = [
   { name: '已完成', icon: CheckCircle2 },
 ]
 const tools = [
+  { name: '智能收件箱', icon: MessagesSquare },
   { name: '专注', icon: Timer },
   { name: '统计', icon: ChartNoAxesColumn },
   { name: '回收站', icon: Trash2 },
@@ -73,7 +76,9 @@ const now = ref(Date.now()),
   loading = ref(false)
 const current = computed(() => projects.value.find((p) => p.id === project.value))
 const active = computed(() => tasks.value.filter((t) => !t.deleted_at))
-const showingTool = computed(() => !project.value && ['统计', '专注'].includes(view.value))
+const showingTool = computed(
+  () => !project.value && ['统计', '专注', '智能收件箱'].includes(view.value),
+)
 const title = computed(() => current.value?.name || view.value)
 let timer: number,
   toast: number,
@@ -155,6 +160,7 @@ async function reload() {
 }
 async function login(u: User) {
   user.value = u
+  void sync()
   await reload()
 }
 async function mutate(
@@ -284,7 +290,28 @@ function enable() {
     (r) => (err.value = r === 'granted' ? '已开启浏览器通知' : '仍使用页内提醒'),
   )
 }
+const badges = ref(0)
+const inboxVersion = ref('')
+let syncTimer: number,
+  syncing = false
+async function sync() {
+  if (!user.value || document.hidden || syncing) return
+  syncing = true
+  try {
+    const data = await api<Record<string, number[]>>('/qq/summary')
+    badges.value = data.pending?.[0] || 0
+    const version = JSON.stringify(data)
+    if (inboxVersion.value && version !== inboxVersion.value) await reload()
+    inboxVersion.value = version
+  } catch {
+    /* Temporary network failure. Retry while the page is visible. */
+  } finally {
+    syncing = false
+  }
+}
 onMounted(async () => {
+  syncTimer = window.setInterval(sync, 5000)
+  document.addEventListener('visibilitychange', sync)
   document.addEventListener('keydown', keyboard)
   timer = window.setInterval(tick, 15000)
   if (token())
@@ -297,6 +324,8 @@ onMounted(async () => {
     }
 })
 onUnmounted(() => {
+  clearInterval(syncTimer)
+  document.removeEventListener('visibilitychange', sync)
   clearInterval(timer)
   clearTimeout(toast)
   document.removeEventListener('keydown', keyboard)
@@ -309,34 +338,47 @@ onUnmounted(() => {
     <button v-if="menu" class="shade" aria-label="关闭菜单" @click="menu = false"></button>
     <aside>
       <header>
-        <strong class="brand"><CheckCheck />TaskFlow</strong
-        ><button class="desktop" aria-label="折叠导航" @click="fold = true"><PanelLeft /></button
-        ><button class="mobile" @click="menu = false"><X /></button>
+        <strong class="brand">
+          <CheckCheck />
+          TaskFlow
+        </strong>
+        <button class="desktop" aria-label="折叠导航" @click="fold = true"><PanelLeft /></button>
+        <button class="mobile" @click="menu = false"><X /></button>
       </header>
       <nav>
         <small>我的日程</small>
         <button v-for="n in nav" :class="{ chosen: view === n.name }" @click="navigate(n.name)">
-          <component :is="n.icon" />{{ n.name }}<span>{{ count(n.name) || '' }}</span>
+          <component :is="n.icon" />
+          {{ n.name }}
+          <span>{{ count(n.name) || '' }}</span>
         </button>
-        <small
-          >项目<button aria-label="新建项目" @click="show('项目')"><Plus /></button
-        ></small>
-        <button v-if="!projects.length" @click="show('项目')"><Plus />添加项目</button>
+        <small>
+          项目
+          <button aria-label="新建项目" @click="show('项目')"><Plus /></button>
+        </small>
+        <button v-if="!projects.length" @click="show('项目')">
+          <Plus />
+          添加项目
+        </button>
         <button
           v-for="p in projects"
           :class="{ chosen: p.id === project }"
           @click="navigate('项目', p.id)"
         >
-          <i :style="{ background: p.color }"></i>{{ p.name }}
+          <i :style="{ background: p.color }"></i>
+          {{ p.name }}
         </button>
         <small>工具</small>
         <button v-for="n in tools" :class="{ chosen: view === n.name }" @click="navigate(n.name)">
-          <component :is="n.icon" />{{ n.name }}
+          <component :is="n.icon" />
+          {{ n.name }}
+          <span v-if="n.name === '智能收件箱' && badges">{{ badges }}</span>
         </button>
       </nav>
       <button class="account" @click="show('个人设置')">
-        <b>{{ user.username[0].toUpperCase() }}</b><span>{{ user.username }}</span
-        ><Settings2 />
+        <b>{{ user.username[0].toUpperCase() }}</b>
+        <span>{{ user.username }}</span>
+        <Settings2 />
       </button>
     </aside>
     <main class="work">
@@ -345,17 +387,18 @@ onUnmounted(() => {
         <button v-if="fold" class="desktop" @click="fold = false" aria-label="展开导航">
           <PanelLeft />
         </button>
-        <b>{{ title }}</b><button
-          v-if="current"
-          aria-label="编辑项目"
-          @click="show('项目', current)"
-        >
+        <b>{{ title }}</b>
+        <button v-if="current" aria-label="编辑项目" @click="show('项目', current)">
           <PenLine />
         </button>
-        <button class="primary" @click="openEditor()"><Plus />新建任务<kbd>N</kbd></button>
+        <button class="primary" @click="openEditor()">
+          <Plus />
+          新建任务
+          <kbd>N</kbd>
+        </button>
       </header>
       <Insights
-        v-show="showingTool"
+        v-show="showingTool && view !== '智能收件箱'"
         :mode="view"
         :tasks="active"
         :sessions="sessions"
@@ -363,6 +406,14 @@ onUnmounted(() => {
         :user="user.id"
         @refresh="reload"
         @notify="notify"
+      />
+      <QQInbox
+        v-if="view === '智能收件箱'"
+        :version="inboxVersion"
+        :tasks="tasks"
+        @refresh="sync"
+        @notify="notify"
+        @edit="openEditor"
       />
       <Workspace
         v-if="!showingTool"
@@ -389,11 +440,23 @@ onUnmounted(() => {
       />
     </main>
     <footer class="dock">
-      <button @click="navigate('今天')"><Sun />今天</button
-      ><button @click="navigate('全部任务')"><Layers />全部</button
-      ><button aria-label="新任务" class="primary" @click="openEditor()"><Plus /></button
-      ><button @click="navigate('专注')"><Timer />专注</button
-      ><button @click="show('个人设置')"><Settings2 />我的</button>
+      <button @click="navigate('今天')">
+        <Sun />
+        今天
+      </button>
+      <button @click="navigate('全部任务')">
+        <Layers />
+        全部
+      </button>
+      <button aria-label="新任务" class="primary" @click="openEditor()"><Plus /></button>
+      <button @click="navigate('专注')">
+        <Timer />
+        专注
+      </button>
+      <button @click="show('个人设置')">
+        <Settings2 />
+        我的
+      </button>
     </footer>
     <Editor
       v-if="editing"
@@ -410,31 +473,40 @@ onUnmounted(() => {
       </header>
       <template v-if="panel === '个人设置'">
         <p>{{ user.username }} · {{ user.email }}</p>
-        <label
-          >外观<select v-model="theme">
+        <label>
+          外观
+          <select v-model="theme">
             <option value="auto">跟随系统</option>
             <option value="light">浅色</option>
             <option value="dark">深色</option>
-          </select></label
-        >
+          </select>
+        </label>
         <button @click="enable">开启浏览器通知（页面打开时）</button>
         <small>快捷键　N 新建任务　/ 搜索　Esc 关闭</small>
-        <button class="danger" @click="signout"><LogOut />退出登录</button>
+        <button class="danger" @click="signout">
+          <LogOut />
+          退出登录
+        </button>
       </template>
       <form v-else-if="panel === '项目'" @submit.prevent="saveProject">
-        <label
-          >名称<input required maxlength="50" v-model="form.name" placeholder="例如 学习计划"
-        /></label>
-        <label>颜色<input type="color" v-model="form.color" /></label>
+        <label>
+          名称
+          <input required maxlength="50" v-model="form.name" placeholder="例如 学习计划" />
+        </label>
+        <label>
+          颜色
+          <input type="color" v-model="form.color" />
+        </label>
         <footer>
           <button type="button" class="danger" v-if="form.id" @click="deleteProject">
-            移除项目</button
-          ><button class="primary">保存项目</button>
+            移除项目
+          </button>
+          <button class="primary">保存项目</button>
         </footer>
       </form>
       <footer v-else>
-        <button @click="modal?.close()">取消</button
-        ><button
+        <button @click="modal?.close()">取消</button>
+        <button
           class="danger"
           @click="
             () => {
@@ -443,15 +515,16 @@ onUnmounted(() => {
             }
           "
         >
-          <OctagonAlert />确认
+          <OctagonAlert />
+          确认
         </button>
       </footer>
       <small role="status">{{ err }}</small>
     </dialog>
   </div>
   <div class="toast" v-if="message" role="status">
-    {{ message
-    }}<button
+    {{ message }}
+    <button
       v-if="undo"
       @click="
         () => {
@@ -460,7 +533,9 @@ onUnmounted(() => {
         }
       "
     >
-      <Undo2 />撤销</button
-    ><button aria-label="关闭提示" @click="message = ''"><X /></button>
+      <Undo2 />
+      撤销
+    </button>
+    <button aria-label="关闭提示" @click="message = ''"><X /></button>
   </div>
 </template>

@@ -1,4 +1,6 @@
-# TaskFlow 2.0 · 个人日程与任务管理
+# TaskFlow 2.1 · 个人日程与任务管理
+
+新增 [QQ 智能收件箱、Windows 与安卓通知助手配置](docs/qq.md)。仅使用电脑可运行 `start.cmd`，同时接收安卓通知时使用 `start-phone.cmd`。授权和连接步骤见配置说明。
 
 Vue 3、TypeScript、Vite、FastAPI、SQLAlchemy 2.0。保留 v1 认证、任务和统计接口，增加工作空间、专注记录和数据库迁移。旧版 [构建笔记](docs/项目构建文档.md) 仅供了解最初的 FastAPI 实现。
 

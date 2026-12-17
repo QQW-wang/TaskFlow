@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import secrets
+import sys
 
 import uvicorn
 from alembic import command
@@ -12,7 +13,9 @@ def main():
     root = Path(__file__).resolve().parent
     os.chdir(root)
     if not (root / "frontend/dist/index.html").is_file():
-        raise SystemExit("请先执行 npm --prefix frontend ci 和 npm --prefix frontend run build")
+        raise SystemExit(
+            "请先执行 npm --prefix frontend ci 和 npm --prefix frontend run build"
+        )
     folder = root / ".local"
     folder.mkdir(exist_ok=True, mode=0o700)
     key = folder / "secret"
@@ -26,8 +29,13 @@ def main():
         API_V1_PREFIX="/api/v1",
         CORS_ORIGINS="http://127.0.0.1:8765",
     )
+    os.environ.pop("TF_MOBILE_PIN", None)
     command.upgrade(Config("alembic.ini"), "head")
-    print("TaskFlow 2.0   http://127.0.0.1:8765/app/")
+    if "--phone" in sys.argv:
+        from app.mobile import start_gateway
+
+        start_gateway(folder)
+    print("TaskFlow 2.1   http://127.0.0.1:8765/app/")
     uvicorn.run("app.main:app", host="127.0.0.1", port=8765)
 
 

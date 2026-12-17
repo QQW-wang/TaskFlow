@@ -13,6 +13,8 @@ const run = {
     ...process.env,
     DATABASE_URL: 'sqlite+aiosqlite:///./.tmp/' + randomUUID() + '.sqlite3',
     JWT_SECRET_KEY: randomUUID(),
+    TF_MOBILE_PIN: '3'.repeat(64),
+    TF_MOBILE_IP: '192.168.1.5',
   },
 }
 execFileSync(python, ['-m', 'alembic', 'upgrade', 'head'], run)
@@ -105,6 +107,39 @@ try {
       )
     }
   }
+  await click('智能收件箱')
+  await page.getByPlaceholder('例如 数据库课程群').fill('课程群')
+  await page.locator('.qq select').selectOption('smart')
+  await click('保存设置')
+  await btn('生成安卓配对码')
+  await page.locator('.secret canvas, .secret svg').first().waitFor()
+  await click('隐藏')
+  await btn('生成 Windows 配对码')
+  const key = await page.locator('.secret code').innerText()
+  await click('隐藏')
+  const result = await page.request.post('http://127.0.0.1:18239/api/v1/qq/events', {
+    headers: { 'X-TaskFlow-Device': key },
+    data: {
+      source: '课程群',
+      text: '请明天下午3点提交实验报告',
+      received_at: new Date().toISOString(),
+    },
+  })
+  assert.equal((await result.json()).result, 'automatic')
+  await click('已加入')
+  await page.locator('.qq h2').getByText('提交实验报告').waitFor({ timeout: 10000 })
+  await click('手动导入')
+  await page.locator('.qq textarea').fill('请大家在本周五下午五点前提交数据库课程设计报告')
+  await click('识别任务')
+  await click('核对并加入')
+  await page.waitForTimeout(400)
+  assert.equal(await page.locator('.dial').isVisible(), false)
+  if (await page.locator('.toast').isVisible()) await page.locator('.toast button').last().click()
+  await snap('inbox')
+  await click('确认加入')
+  await page.locator('.qq .empty').waitFor()
+  await click('已加入')
+  assert.equal(await page.locator('.qq article').count(), 2)
   await click('统计')
   await page.locator('.heat span').first().waitFor()
   await click('专注')

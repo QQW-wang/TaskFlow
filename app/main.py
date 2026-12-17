@@ -44,7 +44,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 app = FastAPI(
     title=settings.app_name,
     description=DESCRIPTION,
-    version="2.0.0",
+    version="2.1.0",
     lifespan=lifespan,
     openapi_tags=[
         {"name": "系统", "description": "健康检查与项目入口"},
@@ -69,7 +69,7 @@ app.include_router(api_router, prefix=settings.api_v1_prefix)
 async def root() -> dict[str, str]:
     return {
         "name": settings.app_name,
-        "version": "2.0.0",
+        "version": "2.1.0",
         "docs": "/docs",
         "health": "/health",
     }

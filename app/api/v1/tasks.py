@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser, DbSession
 from app.api.v1.workspace import owned_project
-from app.models import FocusSession
+from app.models import FocusSession, Suggestion
 from sqlalchemy import update
 from app.models.task import Task, TaskPriority, TaskStatus
 from app.schemas.task import (
@@ -276,6 +276,11 @@ async def purge(task_id: int, db: DbSession, current_user: CurrentUser):
             FocusSession.task_id == task.id, FocusSession.owner_id == current_user.id
         )
         .values(task_id=None)
+    )
+    await db.execute(
+        update(Suggestion)
+        .where(Suggestion.task_id == task.id, Suggestion.owner_id == current_user.id)
+        .values(task_id=None, draft={}, source="")
     )
     await db.delete(task)
     await db.commit()
