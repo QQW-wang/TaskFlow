@@ -13,9 +13,13 @@ final class Database extends SQLiteOpenHelper {
         return instance;
     }
 
-    private Database(Context context) { super(context, "taskflow.db", null, 1); }
+    private Database(Context context) { super(context, "taskflow.db", null, 2); }
     @Override public void onCreate(SQLiteDatabase db) { Store.create(new AndroidSql(db)); }
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+        if (oldVersion == 1 && newVersion == 2) {
+            Store.createSeen(new AndroidSql(db));
+            return;
+        }
         throw new IllegalStateException("Unsupported database version");
     }
 

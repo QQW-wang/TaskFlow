@@ -21,7 +21,21 @@ final class Inbox {
         Set<String> names = new LinkedHashSet<>();
         for (int i = 0; i < sources.length(); i++) names.add(name(sources.getString(i), 100));
         check(names.size() <= 50, "最多允许 50 个聊天");
-        return store.save("settings", settings(store).put("sources", new JSONArray(names)).put("mode", mode));
+        JSONObject config = settings(store);
+        JSONObject previous = config.optJSONObject("since"), since = new JSONObject();
+        for (String title : names) {
+            check(!Capture.generic(title), "请填写具体的好友或群聊标题，不能使用通用标题 QQ");
+            long start = allowed(config, title) ? (previous == null ? 0 : previous.optLong(title)) : System.currentTimeMillis();
+            since.put(title, start);
+        }
+        JSONArray words = body.optJSONArray("keywords");
+        if (words != null) {
+            Set<String> unique = new LinkedHashSet<>();
+            for (int i = 0; i < words.length(); i++) unique.add(name(words.getString(i), 30));
+            check(unique.size() <= 30, "最多添加 30 个关键词");
+            config.put("keywords", new JSONArray(unique));
+        }
+        return store.save("settings", config.put("sources", new JSONArray(names)).put("mode", mode).put("since", since));
     }
 
     static JSONObject summary(Store store) throws JSONException {
@@ -31,8 +45,8 @@ final class Inbox {
         return counts;
     }
 
-    private static String fingerprint(String source, String text, Instant received) {
-        String key = received.atOffset(Rules.CHINA).toLocalDate() + "\n" + source.length() + ":" +
+    private static String fingerprint(String source, String text, String scope) {
+        String key = scope + "\n" + source.length() + ":" +
             source + text.replaceAll("\\s+", "");
         try {
             byte[] hash = MessageDigest.getInstance("SHA-256").digest(key.getBytes(StandardCharsets.UTF_8));
@@ -56,27 +70,45 @@ final class Inbox {
 
     static String ingest(Store store, String source, String text, Instant received, boolean manual)
             throws JSONException {
+        return ingest(store, settings(store), source, text, received, manual, false);
+    }
+
+    static String ingest(Store store, JSONObject config, String source, String text, Instant received,
+                         boolean manual, boolean rolling) throws JSONException {
         source = name(source, 100);
         text = text.trim();
         boolean smart = false;
         if (!manual) {
-            JSONObject config = settings(store);
             if (!allowed(config, source)) return "filtered";
             long age = Duration.between(received, Instant.now()).getSeconds();
             if (age < -300 || age > 86400) return "filtered";
             smart = "smart".equals(config.getString("mode")) && age < 300;
         }
-        JSONObject item = Rules.extract(text, received);
+        JSONObject item = Rules.extract(text, received, config.optJSONArray("keywords"));
         if (item == null) return "filtered";
-        String key = fingerprint(source, text, received);
-        if (!store.db.query("SELECT id FROM entries WHERE fingerprint=?", key).isEmpty()) return "duplicate";
+        String key = null;
+        if (manual) {
+            key = fingerprint(source, text, received.atOffset(Rules.CHINA).toLocalDate().toString());
+            if (!store.db.query("SELECT id FROM entries WHERE fingerprint=?", key).isEmpty()) return "duplicate";
+        } else {
+            // Reposts and overlapping batches share this short-lived digest, even after dismissal.
+            long ms = received.toEpochMilli();
+            String digest = fingerprint(source, text, "notification");
+            store.db.exec("DELETE FROM qq_seen WHERE last_ms<?", Long.toString(System.currentTimeMillis()-86400000L));
+            List<String[]> rows = store.db.query("SELECT last_ms FROM qq_seen WHERE digest=?", digest);
+            long last = rows.isEmpty() ? 0 : Long.parseLong(rows.get(0)[0]);
+            if (ms <= last) return "duplicate";
+            if (ms - last < 120000L && !rolling) return "duplicate";
+            store.db.exec("INSERT OR REPLACE INTO qq_seen(digest,last_ms) VALUES(?,?)", digest, Long.toString(ms));
+            if (rolling && last > 0) return "duplicate";
+        }
         boolean auto = smart && item.getBoolean("clear");
         String state = auto ? "automatic" : "pending";
         item.put("state", state).put("source", source).put("received_at", received.toString())
             .put("task_id", JSONObject.NULL);
         if (auto) attach(store, item);
         store.save("inbox", item);
-        store.db.exec("UPDATE entries SET fingerprint=? WHERE id=?", key, Long.toString(item.getLong("id")));
+        if (manual) store.db.exec("UPDATE entries SET fingerprint=? WHERE id=?", key, Long.toString(item.getLong("id")));
         return state;
     }
 

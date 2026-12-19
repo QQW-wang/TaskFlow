@@ -33,11 +33,25 @@ public final class Driver implements Store.Sql {
         JSONObject data = request.getJSONObject("data");
         Store store = new Store(this);
         switch (path) {
+            case "upgrade": Store.createSeen(this); return true;
             case "create": Store.create(this); return true;
             case "alarms":
                 Reminders plan = Reminders.collect(store, data.getLong("now"));
                 return new JSONObject().put("count", plan.count).put("next", plan.next);
             case "parse": return Rules.extract(data.getString("text"), Instant.parse(data.getString("received")));
+            case "capture":
+                long posted = data.optLong("posted", System.currentTimeMillis());
+                Capture batch = new Capture(data.getString("title"), posted);
+                if (data.has("body")) batch.expanded(data.getString("body"));
+                if (data.has("messages")) {
+                    JSONArray messages = data.getJSONArray("messages");
+                    batch.lines = data.optBoolean("lines");
+                    for (int i = 0; i < messages.length(); i++) {
+                        JSONObject m = messages.getJSONObject(i);
+                        batch.add(m.getString("text"), m.optLong("time"));
+                    }
+                }
+                return batch.process(store, ignored -> {});
             case "event":
                 return Inbox.ingest(store, data.getString("source"), data.getString("text"),
                     Instant.now().minusSeconds(data.optLong("age")), false);

@@ -11,7 +11,13 @@ final class Store {
         List<String[]> query(String sql, String... args);
     }
 
+    static void createSeen(Sql db) {
+        db.exec("CREATE TABLE qq_seen (digest TEXT PRIMARY KEY, last_ms INTEGER NOT NULL)");
+        db.exec("CREATE INDEX by_time ON qq_seen(last_ms)");
+    }
+
     static void create(Sql db) {
+        createSeen(db);
         db.exec("CREATE TABLE entries (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, " +
             "body TEXT NOT NULL, state TEXT NOT NULL, fingerprint TEXT UNIQUE)");
         db.exec("CREATE INDEX by_kind ON entries(kind, state, id)");

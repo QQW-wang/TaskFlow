@@ -16,6 +16,7 @@ import { api, levels, local, mobile, type Task, type Level } from './data'
 type Kind = 'windows' | 'android'
 type Settings = {
   sources: string[]
+  keywords?: string[]
   mode: 'review' | 'smart'
   mobile: boolean
   devices: Partial<Record<Kind, { expires: number; seen: number | null }>>
@@ -34,8 +35,15 @@ type Item = {
 const props = defineProps<{ version: string; tasks: Task[] }>()
 const emit = defineEmits<{ refresh: []; notify: [string]; edit: [Task] }>()
 const granted = ref(false)
+const listener = ref<{ connected?: boolean; time?: number; result?: string }>({})
 function updateAccess() {
-  if (mobile) granted.value = window.TaskFlowMobile.hasAccess()
+  if (!mobile) return
+  granted.value = window.TaskFlowMobile.hasAccess()
+  listener.value = JSON.parse(window.TaskFlowMobile.listenerStatus())
+}
+function reconnect() {
+  window.TaskFlowMobile.reconnect()
+  emit('notify', '已请求系统重连，稍后检查监听状态')
 }
 function authorize() {
   window.TaskFlowMobile.openAccessSettings()
@@ -44,6 +52,35 @@ const settings = ref<Settings>(),
   sources = ref(''),
   mode = ref('review'),
   items = ref<Item[]>([])
+const chats = ref<string[]>([]),
+  keywords = ref('')
+const words = computed(() => [
+  ...new Set(
+    keywords.value
+      .split(/[\n,，、;；]/)
+      .map((x) => x.trim())
+      .filter(Boolean),
+  ),
+])
+function collectNames() {
+  const typed = sources.value
+    .split(/\r?\n/)
+    .map((x) => x.trim())
+    .filter(Boolean)
+  return [...new Set([...chats.value, ...typed])]
+}
+function addChats() {
+  error.value = ''
+  const list = collectNames()
+  if (list.length > 50 || list.some((name) => name.length > 100)) {
+    error.value = '最多 50 个聊天，每个标题最多 100 个字符'
+    return false
+  }
+  if (list.length === chats.value.length && sources.value.trim()) emit('notify', '聊天已在名单中')
+  chats.value = list
+  sources.value = ''
+  return true
+}
 const tab = ref('待确认'),
   busy = ref(false),
   error = ref(''),
@@ -65,14 +102,22 @@ const devices = [
 ] as const
 const changes = computed(
   () =>
-    sources.value.trim() !== settings.value?.sources.join('\n') ||
+    (mobile
+      ? sources.value.trim() !== '' ||
+        chats.value.join('\n') !== settings.value?.sources.join('\n') ||
+        words.value.join('\n') !== (settings.value?.keywords || []).join('\n')
+      : sources.value.trim() !== settings.value?.sources.join('\n')) ||
     mode.value !== settings.value?.mode,
 )
 let timer: number,
   sequence = 0
 function reset(data: Settings) {
   settings.value = data
-  sources.value = data.sources.join('\n')
+  if (mobile) {
+    chats.value = [...data.sources]
+    sources.value = ''
+    keywords.value = (data.keywords || []).join('，')
+  } else sources.value = data.sources.join('\n')
   mode.value = data.mode
 }
 async function load() {
@@ -98,13 +143,17 @@ async function run(fn: () => Promise<void>) {
 }
 function save() {
   run(async () => {
+    if (mobile && !addChats()) return
     reset(
       await api<Settings>('/qq/settings', 'PUT', {
         mode: mode.value,
-        sources: sources.value
-          .split('\n')
-          .map((n) => n.trim())
-          .filter(Boolean),
+        ...(mobile ? { keywords: words.value } : {}),
+        sources: mobile
+          ? chats.value
+          : sources.value
+              .split('\n')
+              .map((n) => n.trim())
+              .filter(Boolean),
       }),
     )
     code.value = ''
@@ -187,7 +236,12 @@ onMounted(async () => {
     reset(data)
     if (!data.sources.length && !items.value.length) tab.value = '连接设置'
   })
-  if (mobile) return
+  if (mobile) {
+    timer = window.setInterval(() => {
+      if (!document.hidden && tab.value === '连接设置') updateAccess()
+    }, 2500)
+    return
+  }
   await load()
   timer = window.setInterval(async () => {
     if (tab.value === '连接设置' && !document.hidden && !busy.value) {
@@ -246,7 +300,24 @@ watch(tab, () => {
           授权状态 · {{ granted ? '已授权' : '未授权' }} · 已保存
           {{ settings?.sources.length || 0 }} 个聊天
         </p>
+        <p class="listen-state" v-if="granted" role="status">
+          <b :class="listener.connected ? 'monitoring' : 'danger'">
+            {{ listener.connected ? '监听已连接' : '监听未连接' }}
+          </b>
+          <span v-if="listener.time">
+            {{ new Date(listener.time).toLocaleTimeString() }} · {{ listener.result }}
+          </span>
+          <span v-else>等候 QQ 新通知</span>
+        </p>
         <footer>
+          <button
+            v-if="granted && !listener.connected"
+            type="button"
+            class="primary"
+            @click="reconnect"
+          >
+            重新连接
+          </button>
           <button type="button" class="accent" @click="authorize">
             {{ granted ? '管理通知使用权' : '开启通知使用权' }}
           </button>
@@ -257,7 +328,44 @@ watch(tab, () => {
           <ShieldCheck />
           允许的 QQ 聊天
         </h2>
-        <label>
+        <template v-if="mobile">
+          <div class="chat-list">
+            <small>
+              名单 {{ chats.length }}/50 · {{ changes ? '更改后请保存设置' : '已保存' }}
+            </small>
+            <div class="chat-row" v-for="chat in chats" :key="chat">
+              <span>{{ chat }}</span>
+              <button
+                type="button"
+                :disabled="busy"
+                :aria-label="'移除 ' + chat"
+                @click="chats = chats.filter((x) => x !== chat)"
+              >
+                <X />
+              </button>
+            </div>
+          </div>
+          <label>
+            好友或群聊的通知标题，可一次粘贴多行
+            <textarea
+              v-model="sources"
+              maxlength="5050"
+              rows="2"
+              placeholder="例如 数据库课程群"
+              :disabled="busy"
+            ></textarea>
+          </label>
+          <button
+            type="button"
+            class="add-chat"
+            :disabled="!sources.trim() || busy"
+            @click="addChats"
+          >
+            ＋ 添加聊天
+          </button>
+          <small>请逐个添加，或每行一个。常见的「[2条]」未读数无需填写。名称中的逗号会保留。</small>
+        </template>
+        <label v-else>
           每行填写一个好友或群聊的系统通知标题，完整匹配
           <textarea
             maxlength="5050"
@@ -273,13 +381,22 @@ watch(tab, () => {
             <option value="smart">智能模式 · 明确的请求自动建任务</option>
           </select>
         </label>
+        <label v-if="mobile">
+          补充关键词（选填）
+          <input v-model="keywords" maxlength="930" placeholder="例如 周报，排练，交图" />
+          <small>最多 30 个，以逗号分隔。仅命中关键词的消息先进入待确认。</small>
+        </label>
         <small v-if="mobile">
           请让 QQ 显示通知正文。按北京时间解析，建议标题可能含原文。清空名单并保存即可停止识别。
         </small>
         <small v-else>
           本地规则识别，时间按北京时间解析。建议标题可能包含原文。清空来源并保存会撤销全部设备。更改名单后请重新连接助手。
         </small>
-        <footer><button class="primary" :disabled="busy">保存设置</button></footer>
+        <p v-if="mobile && error" class="danger">{{ error }}</p>
+        <footer>
+          <small v-if="mobile && changes">未保存</small>
+          <button class="primary" :disabled="busy">保存设置</button>
+        </footer>
       </form>
       <article class="box" v-for="d in mobile ? [] : devices" :key="d.id">
         <h2>
@@ -427,6 +544,38 @@ watch(tab, () => {
   </div>
 </template>
 <style scoped>
+.listen-state,
+.chat-list {
+  display: grid;
+  gap: 6px;
+}
+.monitoring {
+  color: var(--green);
+}
+.chat-row,
+.add-chat {
+  background: var(--tint);
+  color: var(--a);
+  border-radius: 11px;
+}
+.chat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: 12px;
+  overflow-wrap: anywhere;
+}
+.chat-row button {
+  min-height: 42px;
+  flex: none;
+}
+.add-chat {
+  min-height: 42px;
+}
+.chat-list {
+  max-height: 222px;
+  overflow-y: auto;
+}
 .qq {
   max-width: 840px;
 }

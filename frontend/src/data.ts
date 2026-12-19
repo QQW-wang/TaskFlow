@@ -32,6 +32,8 @@ declare global {
       remindersEnabled(): boolean
       manageReminders(): void
       hasAccess(): boolean
+      listenerStatus(): string
+      reconnect(): void
       openAccessSettings(): void
     }
     taskFlowBack?: () => boolean

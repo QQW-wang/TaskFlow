@@ -49,6 +49,12 @@ public final class Home extends Activity {
             });
         }
 
+        @JavascriptInterface public String listenerStatus() { return Listener.status(); }
+
+        @JavascriptInterface public void reconnect() {
+            runOnUiThread(() -> Listener.reconnect(Home.this));
+        }
+
         @JavascriptInterface public boolean hasAccess() {
             return getSystemService(NotificationManager.class).isNotificationListenerAccessGranted(
                 new ComponentName(Home.this, Listener.class));
@@ -120,6 +126,7 @@ public final class Home extends Activity {
     @Override protected void onResume() {
         super.onResume();
         web.onResume();
+        Listener.reconnect(this);
         Alarm.refresh(this);
         web.evaluateJavascript("window.dispatchEvent(new Event('taskflow-resume'))", null);
     }

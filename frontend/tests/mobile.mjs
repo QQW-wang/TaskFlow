@@ -25,12 +25,12 @@ execFileSync(jdk('javac'), [
   jar,
   '-d',
   tmp,
-  ...['Rules', 'Tasks', 'Inbox', 'Store', 'Reminders'].map(
+  ...['Rules', 'Tasks', 'Inbox', 'Store', 'Reminders', 'Capture'].map(
     (name) => 'android/mobile/src/' + name + '.java',
   ),
   'android/mobile/test/Driver.java',
 ])
-execFileSync(jdk('jar'), ['xf', resolve('dist/TaskFlow-Mobile-2.2.apk'), 'assets/mobile.html'], {
+execFileSync(jdk('jar'), ['xf', resolve('dist/TaskFlow-Mobile-2.3.apk'), 'assets/mobile.html'], {
   cwd: tmp,
 })
 const html = readFileSync(join(tmp, 'assets/mobile.html'), 'utf8')
@@ -92,6 +92,9 @@ async function logic() {
   }
   assert.equal(await parse('请提交验证码123456'), null)
   assert.equal(await parse('今晚吃什么'), null)
+  assert.equal((await parse('明天上午九点到北门')).clear, false)
+  assert.equal((await parse('有空帮我拿一下快递')).clear, false)
+  assert.equal((await parse('请勿明天下午三点提交')).clear, false)
   const project = await api('/projects', 'POST', { name: '课程', color: '#aabbcc' })
   const t = await api('/tasks', 'POST', {
     title: '复习',
@@ -162,9 +165,82 @@ async function logic() {
   assert.equal((await alarms(Date.parse(deadline))).count, 0)
   console.log('Mobile Java + SQLite OK')
 }
+async function captureTests() {
+  // Simulate a v1 database with existing records. Upgrade must only add the digest index.
+  const before = db.prepare('SELECT * FROM entries ORDER BY id').all()
+  assert(before.length > 0)
+  db.exec('DROP TABLE qq_seen')
+  await api('upgrade')
+  assert.deepEqual(db.prepare('SELECT * FROM entries ORDER BY id').all(), before)
+  db.exec('DELETE FROM entries; DELETE FROM qq_seen')
+  const names = ['课程群', '项目群', '小王']
+  const config = { sources: [...names, '课程群'], mode: 'smart', keywords: ['排练'] }
+  assert.deepEqual((await api('/qq/settings', 'PUT', config)).sources, names)
+  const capture = (data) => api('capture', 'POST', data)
+  const base = Date.now() + 10
+  const body = '请明天下午三点提交周报'
+  for (const title of ['课程群2', 'XX课程群', 'QQ', '']) {
+    await capture({ title, body })
+  }
+  await capture({ title: '课程群', body, posted: base - 10000 })
+  assert.equal((await api('/tasks')).length, 0)
+  await Promise.all(
+    Array.from({ length: 120 }, (_, i) =>
+      capture({
+        title: ['[3条]课程群', '项目群（2条新消息）', '小王'][i % 3],
+        body: body + Math.floor(i / 3),
+        posted: base + i,
+      }),
+    ),
+  )
+  let tasks = await api('/tasks')
+  assert.equal(tasks.length, 120)
+  for (const name of names)
+    assert.equal(tasks.filter((t) => t.description === '来自 QQ · ' + name).length, 40)
+  const batch = {
+    title: '项目群',
+    messages: [
+      { text: '请明天上午10:00发布新版', time: base + 500 },
+      { text: '请明天上午10:30填写验证码', time: base + 510 },
+      { text: '帮我把附件传给老师', time: base + 520 },
+      { text: '今晚排练', time: base + 530 },
+      { text: '再见', time: base + 540 },
+    ],
+  }
+  await capture(batch)
+  batch.messages.push({ text: '请明天上午11:00登记名单', time: base + 600 })
+  await capture(batch)
+  await capture(batch)
+  assert.equal((await api('/tasks')).length, 122)
+  assert.equal((await api('/qq/summary')).pending[0], 2)
+  const grouped = { title: '小王', body: '记得带伞\n请明天上午9点打印文件' }
+  await capture(grouped)
+  await capture(grouped)
+  assert.equal((await api('/tasks')).length, 123)
+  assert.equal((await api('/qq/summary')).pending[0], 3)
+  const lines = {
+    title: '课程群',
+    messages: [{ text: '请明晚八点收集资料' }, { text: '请明晚九点汇总名单' }],
+    lines: true,
+  }
+  await capture(lines)
+  await capture({ ...lines, messages: [lines.messages[1], { text: '请明天上午九点报到' }] })
+  assert.equal((await api('/tasks')).length, 126)
+  await capture({ title: '课程群', body, posted: base + 1000 })
+  await capture({ title: '课程群', body, posted: base + 1100 })
+  await capture({ title: '课程群', body, posted: base + 122000 })
+  assert.equal((await api('/tasks')).length, 128)
+  await api('/qq/settings', 'PUT', { ...config, sources: ['项目群'] })
+  assert.equal(await capture({ title: '小王', body }), '聊天标题未匹配')
+  assert.equal((await api('/tasks')).length, 128)
+  assert.equal((await api('/qq/inbox')).length, 131)
+  console.log(
+    'QQ capture OK: 120 alternating events, unread counts, batches, replays, filters and repeat requests',
+  )
+}
 async function ui() {
   // Discard synthetic fixtures. Render the actual signed APK document, including its CSP.
-  db.exec('DELETE FROM entries')
+  db.exec('DELETE FROM entries; DELETE FROM qq_seen')
   const browser = await chromium.launch({ channel: 'msedge', headless: true })
   try {
     const page = await browser.newPage({
@@ -196,6 +272,8 @@ async function ui() {
         remindersEnabled: () => false,
         manageReminders: () => {},
         hasAccess: () => access,
+        listenerStatus: () => JSON.stringify({ connected: access }),
+        reconnect: () => {},
         openAccessSettings: () => {
           access = true
           window.dispatchEvent(new Event('taskflow-resume'))
@@ -220,9 +298,26 @@ async function ui() {
     await btn('开启通知使用权')
     await page.getByText('授权状态 · 已授权', { exact: false }).waitFor()
     await page.getByPlaceholder('例如 数据库课程群').fill('课程群')
+    await btn('＋ 添加聊天')
+    await page.getByPlaceholder('例如 数据库课程群').fill('项目群\n小王\n项目群')
+    await btn('＋ 添加聊天')
+    assert.equal(await page.locator('.chat-row').count(), 3)
+    await btn('移除 小王')
+    await page.getByPlaceholder('例如 周报，排练，交图').fill('排练，周报')
     await page.locator('.qq select').selectOption('smart')
     await btn('保存设置')
     await closeToast()
+    await page.getByText('已保存 2 个聊天', { exact: false }).waitFor()
+    assert.deepEqual((await api('/qq/settings')).sources, ['课程群', '项目群'])
+    assert.deepEqual((await api('/qq/settings')).keywords, ['排练', '周报'])
+    await page.reload()
+    await dock('QQ 收件箱')
+    await btn('连接设置')
+    await page.locator('.chat-row').nth(1).waitFor()
+    await btn('开启通知使用权')
+    await page.getByText('监听已连接').waitFor()
+    await page.locator('.chat-list').evaluate((el) => el.scrollIntoView({ block: 'center' }))
+    await page.waitForTimeout(220)
     await snap('settings')
     await btn('手动导入')
     await page.locator('.qq textarea').fill('请明天下午三点前提交实验报告')
@@ -270,6 +365,7 @@ async function ui() {
 }
 try {
   await logic()
+  await captureTests()
   if (!process.argv.includes('--core-only')) await ui()
 } finally {
   driver.stdin.end()

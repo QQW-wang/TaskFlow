@@ -134,7 +134,8 @@ try {
   await click('核对并加入')
   await page.waitForTimeout(400)
   assert.equal(await page.locator('.dial').isVisible(), false)
-  if (await page.locator('.toast').isVisible()) await page.locator('.toast button').last().click()
+  // The temporary message can expire during Playwright's stability check.
+  await page.locator('.toast [aria-label="关闭提示"]').evaluateAll((buttons) => buttons[0]?.click())
   await snap('inbox')
   await click('确认加入')
   await page.locator('.qq .empty').waitFor()

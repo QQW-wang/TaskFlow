@@ -8,11 +8,14 @@ import org.json.*;
 final class Rules {
     static final ZoneOffset CHINA = ZoneOffset.ofHours(8);
     private static final Pattern ACTION = Pattern.compile(
-        "提交|交上|上交|交作业|完成|准备|汇报|参加|开会|会议|发送|发给|发我|整理|填写|报名|上传|更新|修改|处理|回复|确认|检查|打印|带上|预约|记得|需要你|请你|麻烦|截止|签到|打卡|领取|归还|复习|延期|取消|改到|改为|审批|签字|补交|值班");
+        "提交|交上|上交|交作业|完成|准备|汇报|参加|开会|会议|发送|发给|发我|整理|填写|报名|上传|更新|修改|处理|回复|确认|检查|打印|带上|预约|记得|需要你|请你|麻烦|截止|签到|打卡|领取|归还|复习|延期|取消|改到|改为|审批|签字|补交|值班" +
+        "|交表|交材料|交报告|交费|交钱|交稿|写完|写一份|填表|填一下|填好|填报|上报|报送|收集|汇总|统计|登记|录入|核对|核实|核查|校对|修正|改一下|完善|优化|修复|测试|部署|上线|发布|设计|制作|编写|撰写|翻译|预习|背诵|抄写|阅读|答辩|演示|培训|面试|参会|参赛|集合|开班会|开组会|到场|到岗|返校|返岗|出席|签收|盖章|缴费|报销|报到|取件|取快递|寄出|寄给|带来|带过来|带一下|发一下|发过来|发一份|转交|下载|联系|通知大家|安排一下|跟进|落实|采购|订票|预订|拍照|扫描|考勤|接龙|排班|布置|复印|备份|补齐|补充|打包|反馈|审核|交付");
+    private static final Pattern HINT = Pattern.compile(
+        "帮我|帮忙|帮个忙|劳烦|请(?:各位|同学|大家|于|在|把|将|尽量|按时|明天|今天|后天|今晚|明晚)|去一趟|来一趟|看一眼|跑一趟|有空.{0,10}(?:帮|看|把|去|来)|抽空|考试|上课|班会|组会|开题|交图|策划|修订|参加|报备|对接|协助|发下|传下|交下|辛苦.{0,10}(?:下|把|将)|务必|必须|尽快|待办|作业|任务[:：]|截止|限时|最晚|截至|务请|别忘|不要忘|(?:发|交|给|带|取|拿|写|做|填|查|改|看|拷|传|买|去).{0,12}(?:一下|一份|给我|给老师|过来|到群里)|(?:点|分|\\d|明天|今天|今晚|后天|周[一二三四五六日天])(?:之|以)?前.{1,30}|\\b(?:ddl|deadline|todo)\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern SENSITIVE = Pattern.compile(
         "验证码|动态码|密码|口令|支付码|登录码|二次验证|verification code|OTP", Pattern.CASE_INSENSITIVE);
     private static final Pattern UNCERTAIN = Pattern.compile(
-        "延期|改到|改为|调整|取消|不用|无需|不要|不必|没有|已提交|已完成|已经|收到|转发|吗|[?？]|待定|可能|如果|或者|…|\\.{3}|[;；\\n]|我来|我会|我负责|他负责|她负责|提醒一下|不需要|不再|暂缓|暂停|未定|是否|改期|改成|别再|作废|撤回|下次|推迟|不交|免交|请假|以往|原定|左右|大概|暂定|不提交|别交|[点時]一刻|点三刻");
+        "延期|改到|改为|调整|取消|不用|无需|不要|不必|没有|已提交|已完成|已经|收到|转发|吗|[?？]|待定|可能|如果|或者|…|\\.{3}|[;；\\n]|我来|我会|我负责|他负责|她负责|提醒一下|不需要|不再|暂缓|暂停|未定|是否|改期|改成|别再|作废|撤回|下次|推迟|不交|免交|请假|以往|原定|左右|大概|暂定|不提交|别交|不参加|不去|已发|已交|已处理|别发|禁止|不允许|不用再|请勿|不用了|[点時]一刻|点三刻");
     private static final Pattern REQUEST = Pattern.compile("请|记得|务必|必须|麻烦|截止");
     private static final Pattern HIGH = Pattern.compile("紧急|务必|尽快|重要|特急");
     private static final Pattern DATE = Pattern.compile(
@@ -64,9 +67,27 @@ final class Rules {
         return dated && due.isAfter(now) && (part != null || evening || times.group(4) != null || h > 12);
     }
 
+    static boolean candidate(String text) {
+        return text.length() <= 2000 && (ACTION.matcher(text).find() || HINT.matcher(text).find()
+            || (DATE.matcher(text).find() && CLOCK.matcher(text).find()));
+    }
+
     static JSONObject extract(String text, Instant received) throws JSONException {
-        if (text.length() > 2000 || SENSITIVE.matcher(text).find() || !ACTION.matcher(text).find())
-            return null;
+        return extract(text, received, null);
+    }
+
+    static JSONObject extract(String text, Instant received, JSONArray keywords) throws JSONException {
+        if (text.isEmpty() || text.length() > 2000 || SENSITIVE.matcher(text).find()) return null;
+        boolean action = ACTION.matcher(text).find();
+        boolean scheduled = DATE.matcher(text).find() && CLOCK.matcher(text).find();
+        if (!action && !scheduled && !HINT.matcher(text).find()) {
+            boolean matched = false;
+            if (keywords != null) {
+                for (int i = 0; i < keywords.length(); i++)
+                    if (text.contains(keywords.getString(i))) { matched = true; break; }
+            }
+            if (!matched) return null;
+        }
         JSONObject draft = new JSONObject().put("planned_date", JSONObject.NULL).put("due_date", JSONObject.NULL);
         boolean clear = false;
         try {
@@ -85,6 +106,6 @@ final class Rules {
         if (title.isEmpty()) title = text;
         if (title.length() > 200) title = title.substring(0, Character.isHighSurrogate(title.charAt(199)) ? 199 : 200);
         return draft.put("title", title).put("priority", HIGH.matcher(text).find() ? "high" : "medium")
-            .put("clear", clear && !uncertain && REQUEST.matcher(text).find());
+            .put("clear", action && clear && !uncertain && REQUEST.matcher(text).find());
     }
 }
