@@ -1,0 +1,61 @@
+package local.taskflow.mobile;
+
+import java.io.*;
+import java.time.Instant;
+import java.util.*;
+import org.json.*;
+
+/** Run the APK's core code on a JVM. The Node test process supplies a disposable SQLite database. */
+public final class Driver implements Store.Sql {
+    private final BufferedReader input = new BufferedReader(new InputStreamReader(System.in, "UTF-8"));
+    private final PrintWriter output = new PrintWriter(new OutputStreamWriter(System.out, "UTF-8"), true);
+    Driver() throws IOException {}
+
+    @Override public void exec(String sql, String... params) { query(sql, params); }
+
+    @Override public List<String[]> query(String sql, String... params) {
+        try {
+            output.println(new JSONObject().put("sql", sql).put("params", new JSONArray(Arrays.asList(params))));
+            JSONArray data = new JSONArray(input.readLine());
+            List<String[]> rows = new ArrayList<>();
+            for (int i = 0; i < data.length(); i++) {
+                JSONArray values = data.getJSONArray(i);
+                String[] row = new String[values.length()];
+                for (int j = 0; j < row.length; j++) row[j] = values.getString(j);
+                rows.add(row);
+            }
+            return rows;
+        } catch (Exception e) { throw new IllegalStateException(e); }
+    }
+
+    private Object evaluate(JSONObject request) throws Exception {
+        String path = request.getString("path");
+        JSONObject data = request.getJSONObject("data");
+        Store store = new Store(this);
+        switch (path) {
+            case "create": Store.create(this); return true;
+            case "alarms":
+                Reminders plan = Reminders.collect(store, data.getLong("now"));
+                return new JSONObject().put("count", plan.count).put("next", plan.next);
+            case "parse": return Rules.extract(data.getString("text"), Instant.parse(data.getString("received")));
+            case "event":
+                return Inbox.ingest(store, data.getString("source"), data.getString("text"),
+                    Instant.now().minusSeconds(data.optLong("age")), false);
+            default: return store.request(path, request.getString("method"), data);
+        }
+    }
+
+    private void loop() throws Exception {
+        String line;
+        while ((line = input.readLine()) != null) {
+            JSONObject result = new JSONObject();
+            try {
+                Object value = evaluate(new JSONObject(line));
+                result.put("data", value == null ? JSONObject.NULL : value);
+            } catch (Exception e) { result.put("error", e.toString()); }
+            output.println(result);
+        }
+    }
+
+    public static void main(String[] args) throws Exception { new Driver().loop(); }
+}

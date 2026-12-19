@@ -1038,3 +1038,80 @@ dialog::backdrop {
     transition: none !important;
   }
 }
+.standalone .dock .inbox-link {
+  position: relative;
+}
+.standalone .inbox-link b {
+  position: absolute;
+  top: 0;
+  right: 11%;
+  min-width: 17px;
+  padding: 0 4px;
+  border-radius: 12px;
+  background: #c13c56;
+  color: white;
+}
+.standalone .top {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+}
+.standalone .dock .primary {
+  width: 48px;
+  height: 48px;
+  border-radius: 16px;
+}
+.standalone .dock button {
+  min-height: 48px;
+}
+.standalone .dock .primary svg {
+  width: 24px;
+  height: 24px;
+}
+.standalone .dock .accent {
+  background: var(--tint);
+}
+@media (max-width: 440px) {
+  .standalone .qq .modes {
+    gap: 0;
+  }
+  .standalone .qq .modes button {
+    padding: 10px 4px;
+    font-size: 13px;
+  }
+  .standalone .quick input::placeholder {
+    font-size: 12px;
+  }
+  .standalone .drawer footer {
+    flex-wrap: wrap;
+  }
+}
+@supports not (color: light-dark(white, black)) {
+  :root {
+    --paper: #fff;
+    --bg: #f6f7fb;
+    --ink: #1d223a;
+    --muted: #676e85;
+    --line: #e5e7ef;
+    --soft: #f0f1f8;
+    --a: #5c51cf;
+    --tint: #eeebff;
+    --bad: #b53742;
+    --green: #128368;
+  }
+  :root[data-theme='dark'] {
+    --paper: #1b1d29;
+    --bg: #11131c;
+    --ink: #edf0fb;
+    --muted: #aeb6cc;
+    --line: #323646;
+    --soft: #292d40;
+    --a: #bbb2ff;
+    --tint: #383454;
+    --bad: #ff9d9d;
+    --green: #61d3b6;
+  }
+  .banner {
+    background: var(--tint);
+  }
+}

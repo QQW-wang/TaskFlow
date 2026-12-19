@@ -1,13 +1,26 @@
 """Build a locally signed APK with JDK 17+ and Android API 35 build tools."""
+import argparse
+import base64
+import hashlib
 import os
+import re
+import shutil
 from pathlib import Path
 import secrets
 import subprocess
 import tempfile
 from zipfile import ZipFile
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument(
+    "--mobile", action="store_true", help="Build the standalone offline workspace"
+)
+mobile = parser.parse_args().mobile
+
 root = Path(__file__).resolve().parents[1]
 src = root / "android"
+if mobile:
+    src = src / "mobile"
 sdk = Path(os.environ.get("ANDROID_HOME", root / ".tmp/android-build/tools"))
 platform = sdk / "platforms/android-35/android.jar"
 if not platform.exists():
@@ -18,7 +31,7 @@ if not tools.is_dir():
 jdk = Path(os.environ["JAVA_HOME"]) / "bin"
 out = root / "dist"
 out.mkdir(exist_ok=True)
-apk = out / "TaskFlow-QQ-2.1.apk"
+apk = out / ("TaskFlow-Mobile-2.2.apk" if mobile else "TaskFlow-QQ-2.1.apk")
 local = root / ".local"
 local.mkdir(exist_ok=True, mode=0o700)
 store = local / "android.p12"
@@ -31,6 +44,41 @@ if not password.exists():
 
 def run(*args):
     subprocess.run([str(s) for s in args], check=True)
+
+
+def build_page(folder):
+    """Bundle the one Vite entry point with no remote URLs or filesystem access."""
+    web = folder / "web"
+    run(
+        shutil.which("npm.cmd") or "npm",
+        "--prefix",
+        root / "frontend",
+        "run",
+        "build",
+        "--",
+        "--mode",
+        "mobile",
+        "--outDir",
+        web,
+        "--target",
+        "chrome92",
+    )
+    (script,) = web.glob("assets/*.js")
+    (style,) = web.glob("assets/*.css")
+    js = script.read_text(encoding="utf-8").replace("</script", "<\\/script")
+    css = style.read_text(encoding="utf-8")
+    digest = base64.b64encode(hashlib.sha256(js.encode()).digest()).decode()
+    policy = (
+        f"default-src 'none'; script-src 'sha256-{digest}'; style-src 'unsafe-inline'; "
+        "base-uri 'none'; form-action 'none'; frame-src 'none'"
+    )
+    html = (web / "index.html").read_text(encoding="utf-8")
+    html = re.sub(r"<link [^>]*>|<script [^>]*></script>", "", html)
+    return html.replace(
+        "</head>",
+        f'<meta http-equiv="Content-Security-Policy" content="{policy}">'
+        f'<style>{css}</style><script type="module">{js}</script></head>',
+    )
 
 
 if not store.exists():
@@ -55,6 +103,11 @@ if not store.exists():
 
 with tempfile.TemporaryDirectory(dir=out) as folder:
     tmp = Path(folder)
+    resources = []
+    if mobile:
+        page = build_page(tmp)
+        run(tools / "aapt2.exe", "compile", "--dir", src / "res", "-o", tmp / "res.zip")
+        resources.append(tmp / "res.zip")
     classes = tmp / "classes"
     classes.mkdir()
     run(
@@ -67,7 +120,7 @@ with tempfile.TemporaryDirectory(dir=out) as folder:
         platform,
         "-d",
         classes,
-        *sorted((src / "src").glob("*.java"))
+        *sorted((src / "src").glob("*.java")),
     )
     run(
         jdk / "java",
@@ -80,7 +133,7 @@ with tempfile.TemporaryDirectory(dir=out) as folder:
         platform,
         "--output",
         tmp,
-        *sorted(classes.rglob("*.class"))
+        *sorted(classes.rglob("*.class")),
     )
     run(
         tools / "aapt2.exe",
@@ -91,9 +144,12 @@ with tempfile.TemporaryDirectory(dir=out) as folder:
         src / "AndroidManifest.xml",
         "-o",
         tmp / "raw.apk",
+        *resources,
     )
     with ZipFile(tmp / "raw.apk", "a") as z:
         z.write(tmp / "classes.dex", "classes.dex")
+        if mobile:
+            z.writestr("assets/mobile.html", page.encode("utf-8"), compress_type=8)
     run(tools / "zipalign.exe", "-f", "4", tmp / "raw.apk", tmp / "aligned.apk")
     signer = [jdk / "java", "-jar", tools / "lib/apksigner.jar"]
     run(
@@ -105,7 +161,7 @@ with tempfile.TemporaryDirectory(dir=out) as folder:
         "file:" + str(password),
         "--out",
         apk,
-        tmp / "aligned.apk"
+        tmp / "aligned.apk",
     )
     run(*signer, "verify", "--verbose", "--print-certs", apk)
     run(tools / "aapt.exe", "dump", "badging", apk)

@@ -27,6 +27,7 @@ import {
   day,
   due,
   collect,
+  mobile,
   token,
   signout,
   type User,
@@ -55,7 +56,7 @@ const tools = [
   { name: '回收站', icon: Trash2 },
 ]
 const user = ref<User>(),
-  pending = ref(!!token()),
+  pending = ref(mobile || !!token()),
   tasks = ref<Task[]>([]),
   projects = ref<Project[]>([]),
   sessions = ref<Session[]>([])
@@ -88,9 +89,11 @@ watchEffect(() => {
   localStorage.setItem('tf-theme', theme.value)
 })
 function navigate(name: string, id: number | null = null) {
+  if (modal.value?.open) modal.value.close()
   view.value = name
   project.value = id
   menu.value = false
+  if (mobile) window.scrollTo(0, 0)
 }
 function belongs(t: Task, name: string) {
   if (t.deleted_at) return name === '回收站'
@@ -142,8 +145,8 @@ async function reload() {
   loading.value = true
   try {
     const [a, b, p, f] = await Promise.all([
-      collect(),
-      collect(true),
+      mobile ? api<Task[]>('/tasks') : collect(),
+      mobile ? [] : collect(true),
       api<Project[]>('/projects'),
       api<Session[]>('/focus'),
     ])
@@ -290,6 +293,10 @@ function enable() {
     (r) => (err.value = r === 'granted' ? '已开启浏览器通知' : '仍使用页内提醒'),
   )
 }
+const reminders = ref(mobile && window.TaskFlowMobile.remindersEnabled())
+function manageReminders() {
+  window.TaskFlowMobile.manageReminders()
+}
 const badges = ref(0)
 const inboxVersion = ref('')
 let syncTimer: number,
@@ -309,12 +316,30 @@ async function sync() {
     syncing = false
   }
 }
+function back() {
+  if (editing.value) editing.value = undefined
+  else if (modal.value?.open) modal.value.close()
+  else if (menu.value) menu.value = false
+  else if (view.value !== '今天') navigate('今天')
+  else return false
+  return true
+}
+function resume() {
+  reminders.value = window.TaskFlowMobile.remindersEnabled()
+  tick()
+  void sync()
+}
 onMounted(async () => {
   syncTimer = window.setInterval(sync, 5000)
   document.addEventListener('visibilitychange', sync)
   document.addEventListener('keydown', keyboard)
   timer = window.setInterval(tick, 15000)
-  if (token())
+  if (mobile) {
+    window.taskFlowBack = back
+    window.addEventListener('taskflow-resume', resume)
+    await login({ id: 1, username: '本机空间', email: '数据仅保存在此手机' })
+    pending.value = false
+  } else if (token())
     try {
       await login(await api<User>('/users/me'))
     } catch (e) {
@@ -324,6 +349,8 @@ onMounted(async () => {
     }
 })
 onUnmounted(() => {
+  delete window.taskFlowBack
+  window.removeEventListener('taskflow-resume', resume)
   clearInterval(syncTimer)
   document.removeEventListener('visibilitychange', sync)
   clearInterval(timer)
@@ -334,7 +361,7 @@ onUnmounted(() => {
 <template>
   <div v-if="pending" class="center">正在打开工作空间…</div>
   <Auth v-else-if="!user" @login="login" />
-  <div v-else class="shell" :class="{ menu, fold }">
+  <div v-else class="shell" :class="{ menu, fold, standalone: mobile }">
     <button v-if="menu" class="shade" aria-label="关闭菜单" @click="menu = false"></button>
     <aside>
       <header>
@@ -440,16 +467,26 @@ onUnmounted(() => {
       />
     </main>
     <footer class="dock">
-      <button @click="navigate('今天')">
+      <button :class="{ accent: mobile && view === '今天' }" @click="navigate('今天')">
         <Sun />
         今天
       </button>
-      <button @click="navigate('全部任务')">
+      <button :class="{ accent: mobile && view === '全部任务' }" @click="navigate('全部任务')">
         <Layers />
         全部
       </button>
       <button aria-label="新任务" class="primary" @click="openEditor()"><Plus /></button>
-      <button @click="navigate('专注')">
+      <button
+        v-if="mobile"
+        class="inbox-link"
+        :class="{ accent: view === '智能收件箱' }"
+        @click="navigate('智能收件箱')"
+      >
+        <MessagesSquare />
+        QQ 收件箱
+        <b v-if="badges">{{ badges > 99 ? '99+' : badges }}</b>
+      </button>
+      <button v-else @click="navigate('专注')">
         <Timer />
         专注
       </button>
@@ -461,6 +498,7 @@ onUnmounted(() => {
     <Editor
       v-if="editing"
       :task="editing"
+      :reminders="reminders"
       :projects="projects"
       @saved="saved"
       @close="editing = undefined"
@@ -481,12 +519,30 @@ onUnmounted(() => {
             <option value="dark">深色</option>
           </select>
         </label>
-        <button @click="enable">开启浏览器通知（页面打开时）</button>
-        <small>快捷键　N 新建任务　/ 搜索　Esc 关闭</small>
-        <button class="danger" @click="signout">
-          <LogOut />
-          退出登录
-        </button>
+        <template v-if="mobile">
+          <p>任务不会自动同步到电脑。卸载或清除应用数据会删除本机记录。</p>
+          <button class="accent" @click="manageReminders">
+            <CalendarClock />
+            {{ reminders ? '管理系统任务提醒' : '开启系统任务提醒' }}
+          </button>
+          <small>请在任务详情中设置提醒时间。省电模式可能导致通知延迟。</small>
+          <button class="accent" @click="navigate('智能收件箱')">
+            <MessagesSquare />
+            QQ 通知转任务
+          </button>
+          <button @click="navigate('专注')">
+            <Timer />
+            番茄专注
+          </button>
+        </template>
+        <template v-else>
+          <button @click="enable">开启浏览器通知（页面打开时）</button>
+          <small>快捷键　N 新建任务　/ 搜索　Esc 关闭</small>
+          <button class="danger" @click="signout">
+            <LogOut />
+            退出登录
+          </button>
+        </template>
       </template>
       <form v-else-if="panel === '项目'" @submit.prevent="saveProject">
         <label>

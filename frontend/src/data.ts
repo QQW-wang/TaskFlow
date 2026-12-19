@@ -25,6 +25,21 @@ export type Task = {
   repeat_rule: string | null
   sort_order: number
 }
+declare global {
+  interface Window {
+    TaskFlowMobile: {
+      request(path: string, method: string, data: string): string
+      remindersEnabled(): boolean
+      manageReminders(): void
+      hasAccess(): boolean
+      openAccessSettings(): void
+    }
+    taskFlowBack?: () => boolean
+  }
+}
+// Enabled only by the APK build. Normal browsers always use the authenticated backend.
+export const mobile = import.meta.env?.MODE === 'mobile'
+
 export const key = 'taskflow_token'
 export function token() {
   return sessionStorage.getItem(key) || localStorage.getItem(key)
@@ -35,6 +50,13 @@ export function signout() {
   location.reload()
 }
 export async function api<T = void>(path: string, method = 'GET', data?: unknown): Promise<T> {
+  if (mobile) {
+    const result = JSON.parse(
+      await window.TaskFlowMobile.request(path, method, JSON.stringify(data ?? {})),
+    )
+    if (result.error) throw Error(result.error)
+    return result.data as T
+  }
   const auth = token()
   const response = await fetch((import.meta.env.VITE_API_BASE || '/api/v1') + path, {
     method,

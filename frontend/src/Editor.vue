@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { Trash2, X, Plus, ChevronUp } from '@lucide/vue'
-import { api, states, levels, local, type Project, type Task } from './data'
-const props = defineProps<{ task: Partial<Task>; projects: Project[] }>()
+import { api, mobile, states, levels, local, type Project, type Task } from './data'
+const props = defineProps<{ task: Partial<Task>; projects: Project[]; reminders: boolean }>()
 const emit = defineEmits<{ close: []; saved: []; remove: [id: number] }>()
 const dialog = ref<HTMLDialogElement>(),
   err = ref(''),
@@ -57,16 +57,19 @@ onMounted(() => dialog.value?.showModal())
         <h2>{{ task.id ? '任务详情' : '新建任务' }}</h2>
         <button type="button" aria-label="关闭" @click="emit('close')"><X /></button>
       </header>
-      <label
-        >任务标题<input
+      <label>
+        任务标题
+        <input
           v-model="draft.title"
           autofocus
           required
           maxlength="200"
           placeholder="接下来要做什么？"
-      /></label>
-      <label
-        >备注<textarea
+        />
+      </label>
+      <label>
+        备注
+        <textarea
           v-model="draft.description"
           rows="3"
           maxlength="5000"
@@ -74,52 +77,65 @@ onMounted(() => dialog.value?.showModal())
         ></textarea>
       </label>
       <div class="pair">
-        <label
-          >状态<select v-model="draft.status">
+        <label>
+          状态
+          <select v-model="draft.status">
             <option v-for="(s, k) in states" :value="k">{{ s }}</option>
-          </select></label
-        >
-        <label
-          >优先级<select v-model="draft.priority">
+          </select>
+        </label>
+        <label>
+          优先级
+          <select v-model="draft.priority">
             <option v-for="(s, k) in levels" :value="k">{{ s }}</option>
-          </select></label
-        >
-        <label>计划日期<input type="date" v-model="draft.planned_date" /></label>
-        <label>截止时间<input type="datetime-local" v-model="draft.due_date" /></label>
-        <label
-          >重复<select v-model="draft.repeat_rule">
+          </select>
+        </label>
+        <label>
+          计划日期
+          <input type="date" v-model="draft.planned_date" />
+        </label>
+        <label>
+          截止时间
+          <input type="datetime-local" v-model="draft.due_date" />
+        </label>
+        <label>
+          重复
+          <select v-model="draft.repeat_rule">
             <option :value="null">不重复</option>
             <option value="daily">每天</option>
             <option value="weekly">每周</option>
             <option value="monthly">每月</option>
-          </select></label
-        >
-        <label
-          >页面内提醒<select :disabled="!draft.due_date" v-model="draft.reminder_minutes">
+          </select>
+        </label>
+        <label>
+          {{ mobile ? '任务提醒' : '页面内提醒' }}
+          <select :disabled="!draft.due_date" v-model="draft.reminder_minutes">
             <option :value="null">不提醒</option>
             <option v-for="m in [0, 10, 30, 60, 1440]" :value="m">
               {{ m ? '提前 ' + m + ' 分钟' : '到期时' }}
             </option>
-          </select></label
-        >
+          </select>
+        </label>
       </div>
-      <label
-        >所属项目<select v-model="draft.project_id">
+      <small v-if="mobile && draft.reminder_minutes !== null && !reminders">
+        当前仅支持应用内提醒，可在「我的」中开启系统任务提醒。
+      </small>
+      <label>
+        所属项目
+        <select v-model="draft.project_id">
           <option :value="null">无项目</option>
           <option v-for="p in projects" :value="p.id">{{ p.name }}</option>
-        </select></label
-      >
-      <label>标签<input v-model="draft.tags" placeholder="用空格分隔，例如 学习 阅读" /></label>
-      <b
-        >子任务 · {{ draft.subtasks.filter((s) => s.done).length }} / {{ draft.subtasks.length }}</b
-      >
+        </select>
+      </label>
+      <label>
+        标签
+        <input v-model="draft.tags" placeholder="用空格分隔，例如 学习 阅读" />
+      </label>
+      <b>
+        子任务 · {{ draft.subtasks.filter((s) => s.done).length }} / {{ draft.subtasks.length }}
+      </b>
       <div v-for="(s, i) in draft.subtasks" :key="i" class="inline">
-        <input type="checkbox" v-model="s.done" aria-label="子任务完成" /><input
-          v-model="s.title"
-          required
-          maxlength="200"
-          aria-label="子任务内容"
-        />
+        <input type="checkbox" v-model="s.done" aria-label="子任务完成" />
+        <input v-model="s.title" required maxlength="200" aria-label="子任务内容" />
         <button
           type="button"
           v-if="i"
@@ -138,13 +154,16 @@ onMounted(() => dialog.value?.showModal())
           @keydown.enter.prevent="add"
           maxlength="200"
           placeholder="输入子任务后按回车"
-        /><button type="button" @click="add" aria-label="添加子任务"><Plus /></button>
+        />
+        <button type="button" @click="add" aria-label="添加子任务"><Plus /></button>
       </div>
       <small class="danger" role="alert">{{ err }}</small>
       <footer>
         <button type="button" v-if="t.id" class="danger" @click="emit('remove', t.id)">
-          <Trash2 />移到回收站</button
-        ><button class="primary" :disabled="busy">保存任务</button>
+          <Trash2 />
+          移到回收站
+        </button>
+        <button class="primary" :disabled="busy">保存任务</button>
       </footer>
     </form>
   </dialog>

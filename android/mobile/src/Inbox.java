@@ -1,0 +1,111 @@
+package local.taskflow.mobile;
+
+import java.nio.charset.StandardCharsets;
+import java.security.*;
+import java.time.*;
+import java.util.*;
+import org.json.*;
+import static local.taskflow.mobile.Store.*;
+
+final class Inbox {
+    static JSONObject settings(Store store) throws JSONException {
+        JSONArray rows = store.list("settings");
+        return rows.length() > 0 ? rows.getJSONObject(0) :
+            new JSONObject().put("sources", new JSONArray()).put("mode", "review");
+    }
+
+    static JSONObject configure(Store store, JSONObject body) throws JSONException {
+        String mode = body.getString("mode");
+        check(mode.equals("review") || mode.equals("smart"), "请选择处理模式");
+        JSONArray sources = body.getJSONArray("sources");
+        Set<String> names = new LinkedHashSet<>();
+        for (int i = 0; i < sources.length(); i++) names.add(name(sources.getString(i), 100));
+        check(names.size() <= 50, "最多允许 50 个聊天");
+        return store.save("settings", settings(store).put("sources", new JSONArray(names)).put("mode", mode));
+    }
+
+    static JSONObject summary(Store store) throws JSONException {
+        JSONObject counts = new JSONObject();
+        for (String[] row : store.db.query("SELECT state,COUNT(*),MAX(id) FROM entries WHERE kind='inbox' GROUP BY state"))
+            counts.put(row[0], new JSONArray().put(Long.parseLong(row[1])).put(Long.parseLong(row[2])));
+        return counts;
+    }
+
+    private static String fingerprint(String source, String text, Instant received) {
+        String key = received.atOffset(Rules.CHINA).toLocalDate() + "\n" + source.length() + ":" +
+            source + text.replaceAll("\\s+", "");
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(key.getBytes(StandardCharsets.UTF_8));
+            return Base64.getEncoder().encodeToString(hash);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void attach(Store store, JSONObject item) throws JSONException {
+        JSONObject data = new JSONObject(item.toString()).put("tags", new JSONArray().put("QQ"))
+            .put("description", "来自 QQ · " + item.getString("source"));
+        item.put("task_id", Tasks.write(store, null, data).getLong("id"));
+    }
+
+    static boolean allowed(JSONObject settings, String title) throws JSONException {
+        JSONArray sources = settings.getJSONArray("sources");
+        for (int i = 0; i < sources.length(); i++) if (title.equals(sources.getString(i))) return true;
+        return false;
+    }
+
+    static String ingest(Store store, String source, String text, Instant received, boolean manual)
+            throws JSONException {
+        source = name(source, 100);
+        text = text.trim();
+        boolean smart = false;
+        if (!manual) {
+            JSONObject config = settings(store);
+            if (!allowed(config, source)) return "filtered";
+            long age = Duration.between(received, Instant.now()).getSeconds();
+            if (age < -300 || age > 86400) return "filtered";
+            smart = "smart".equals(config.getString("mode")) && age < 300;
+        }
+        JSONObject item = Rules.extract(text, received);
+        if (item == null) return "filtered";
+        String key = fingerprint(source, text, received);
+        if (!store.db.query("SELECT id FROM entries WHERE fingerprint=?", key).isEmpty()) return "duplicate";
+        boolean auto = smart && item.getBoolean("clear");
+        String state = auto ? "automatic" : "pending";
+        item.put("state", state).put("source", source).put("received_at", received.toString())
+            .put("task_id", JSONObject.NULL);
+        if (auto) attach(store, item);
+        store.save("inbox", item);
+        store.db.exec("UPDATE entries SET fingerprint=? WHERE id=?", key, Long.toString(item.getLong("id")));
+        return state;
+    }
+
+    private static void forget(Store store, JSONObject item) throws JSONException {
+        store.save("inbox", new JSONObject().put("id", item.getLong("id")).put("state", "ignored"));
+    }
+
+    static void forgetTask(Store store, long taskId) throws JSONException {
+        JSONArray items = store.list("inbox");
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.getJSONObject(i);
+            if (item.optLong("task_id") == taskId) forget(store, item);
+        }
+    }
+
+    static Object decide(Store store, long id, JSONObject data) throws JSONException {
+        JSONObject item = store.get("inbox", id);
+        check("pending".equals(item.getString("state")), "这条消息已经处理");
+        if ("ignore".equals(data.getString("action"))) {
+            forget(store, item);
+            return JSONObject.NULL;
+        }
+        check("accept".equals(data.getString("action")), "请选择处理方式");
+        item.put("title", name(data.getString("title"), 200)).put("priority", data.getString("priority"))
+            .put("due_date", data.get("due_date")).put("state", "accepted");
+        if (!item.isNull("due_date"))
+            item.put("planned_date", Instant.parse(item.getString("due_date")).atOffset(Rules.CHINA)
+                .toLocalDate().toString());
+        attach(store, item);
+        return store.save("inbox", item);
+    }
+}

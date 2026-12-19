@@ -11,7 +11,7 @@ import {
   X,
   Settings2,
 } from '@lucide/vue'
-import { api, levels, local, type Task, type Level } from './data'
+import { api, levels, local, mobile, type Task, type Level } from './data'
 
 type Kind = 'windows' | 'android'
 type Settings = {
@@ -33,6 +33,13 @@ type Item = {
 }
 const props = defineProps<{ version: string; tasks: Task[] }>()
 const emit = defineEmits<{ refresh: []; notify: [string]; edit: [Task] }>()
+const granted = ref(false)
+function updateAccess() {
+  if (mobile) granted.value = window.TaskFlowMobile.hasAccess()
+}
+function authorize() {
+  window.TaskFlowMobile.openAccessSettings()
+}
 const settings = ref<Settings>(),
   sources = ref(''),
   mode = ref('review'),
@@ -172,11 +179,15 @@ async function copy() {
   }
 }
 onMounted(async () => {
+  if (mobile) await load()
+  updateAccess()
+  if (mobile) window.addEventListener('taskflow-resume', updateAccess)
   await run(async () => {
     const data = await api<Settings>('/qq/settings')
     reset(data)
-    if (!data.sources.length) tab.value = '连接设置'
+    if (!data.sources.length && !items.value.length) tab.value = '连接设置'
   })
+  if (mobile) return
   await load()
   timer = window.setInterval(async () => {
     if (tab.value === '连接设置' && !document.hidden && !busy.value) {
@@ -186,7 +197,10 @@ onMounted(async () => {
     }
   }, 8000)
 })
-onUnmounted(() => clearInterval(timer))
+onUnmounted(() => {
+  window.removeEventListener('taskflow-resume', updateAccess)
+  clearInterval(timer)
+})
 watch(() => props.version, load)
 watch(tab, () => {
   code.value = ''
@@ -219,6 +233,25 @@ watch(tab, () => {
     </div>
     <p v-if="error" class="danger" role="alert">{{ error }}</p>
     <template v-if="tab === '连接设置'">
+      <article v-if="mobile" class="box">
+        <h2>
+          <Smartphone />
+          本机通知识别
+        </h2>
+        <p>
+          系统通知使用权可读取其他应用的通知。TaskFlow 只处理名单内的手机 QQ
+          通知，内容留在本机。无需截屏或连接电脑。
+        </p>
+        <p>
+          授权状态 · {{ granted ? '已授权' : '未授权' }} · 已保存
+          {{ settings?.sources.length || 0 }} 个聊天
+        </p>
+        <footer>
+          <button type="button" class="accent" @click="authorize">
+            {{ granted ? '管理通知使用权' : '开启通知使用权' }}
+          </button>
+        </footer>
+      </article>
       <form class="box" @submit.prevent="save">
         <h2>
           <ShieldCheck />
@@ -240,12 +273,15 @@ watch(tab, () => {
             <option value="smart">智能模式 · 明确的请求自动建任务</option>
           </select>
         </label>
-        <small>
+        <small v-if="mobile">
+          请让 QQ 显示通知正文。按北京时间解析，建议标题可能含原文。清空名单并保存即可停止识别。
+        </small>
+        <small v-else>
           本地规则识别，时间按北京时间解析。建议标题可能包含原文。清空来源并保存会撤销全部设备。更改名单后请重新连接助手。
         </small>
         <footer><button class="primary" :disabled="busy">保存设置</button></footer>
       </form>
-      <article class="box" v-for="d in devices" :key="d.id">
+      <article class="box" v-for="d in mobile ? [] : devices" :key="d.id">
         <h2>
           <component :is="d.icon" />
           {{ d.name }}
