@@ -1,6 +1,6 @@
-# TaskFlow 2.3 · 个人日程与任务管理
+# TaskFlow 2.3.1 · 个人日程与任务管理
 
-- **手机独立使用**　安装 `TaskFlow-Mobile-2.3.apk`，免登录，任务和 QQ 识别都在本机完成。支持同时配置多个聊天、批量处理通知和补充关键词。详见[安卓独立版安装、使用与构建](docs/android.md)。
+- **手机独立使用**　安装 `TaskFlow-Mobile-2.3.1.apk`，免登录，任务和 QQ 识别都在本机完成。支持同时配置多个聊天、批量处理通知和补充关键词。详见[安卓独立版安装、使用与构建](docs/android.md)。
 - **电脑使用**　运行 `start.cmd`。如需把安卓 QQ 通知转交电脑处理，可用 `start-phone.cmd` 搭配旧版通知助手。详见[电脑端 QQ 智能收件箱与通知助手](docs/qq.md)。两个版本的任务库相互独立。
 
 Vue 3、TypeScript、Vite、FastAPI、SQLAlchemy 2.0。保留 v1 认证、任务和统计接口，增加工作空间、专注记录和数据库迁移。旧版 [构建笔记](docs/项目构建文档.md) 仅供了解最初的 FastAPI 实现。
@@ -13,6 +13,7 @@ Vue 3、TypeScript、Vite、FastAPI、SQLAlchemy 2.0。保留 v1 认证、任务
 | 2.1 | 新增 QQ 收件箱，Windows 和安卓助手向电脑提交通知 | [提交](https://github.com/QQW-wang/TaskFlow/commit/a020b8f) |
 | [2.2](https://github.com/QQW-wang/TaskFlow/tree/release/v2.2) | 安卓端独立运行，任务、QQ 识别和到期提醒均在本机完成 | [与上版比较](https://github.com/QQW-wang/TaskFlow/compare/a020b8f421d7ad237948f2e31fe6a843c201e601...release/v2.2) |
 | [2.3](https://github.com/QQW-wang/TaskFlow/tree/release/v2.3) | 支持多聊天名单、连续通知、短时去重和自定义关键词 | [与上版比较](https://github.com/QQW-wang/TaskFlow/compare/release/v2.2...release/v2.3) |
+| [2.3.1](https://github.com/QQW-wang/TaskFlow/tree/release/v2.3.1) | 区分授权与连接状态，新增超时重试、手动修复和 iQOO 排查指引 | [与上版比较](https://github.com/QQW-wang/TaskFlow/compare/release/v2.3...release/v2.3.1) |
 
 安卓版本按开发记录补录，提交时间为整理时间。旧版源码重新构建后，已与对应原 APK 核对程序代码、页面、清单和资源。仓库仅保存源码，安装包请按[构建说明](docs/android.md)生成。
 

@@ -1,0 +1,89 @@
+package local.taskflow.mobile;
+
+import java.util.ArrayDeque;
+
+/** Android-free tests with deterministic service callbacks, permission changes and timers. */
+public final class ListenerLinkTest implements ListenerLink.Platform {
+    final ListenerLink link = new ListenerLink();
+    final ArrayDeque<Runnable> timeouts = new ArrayDeque<>();
+    boolean access;
+    RuntimeException failure;
+    int requests, resets;
+
+    public boolean granted() { return access; }
+    public void bind(boolean reset) {
+        if (failure != null) throw failure;
+        requests++;
+        if (reset) resets++;
+    }
+    public void later(Runnable callback, int delayMs) {
+        assert delayMs == 5000;
+        timeouts.add(callback);
+    }
+
+    void run() {
+        link.start(this, false);
+        assert link.phase().equals("idle") && requests == 0;
+        access = true;
+        link.start(this, false);
+        link.start(this, true);
+        assert link.phase().equals("waiting") && requests == 1 && resets == 0;
+        timeouts.remove().run();
+        assert requests == 2 && link.attempts() == 2;
+        timeouts.remove().run();
+        assert link.phase().equals("timeout") && timeouts.isEmpty();
+        assert link.stage().equals("initial");
+
+        Object first = new Object();
+        link.start(this, true);
+        assert link.repairing() && resets == 1;
+        link.created(first);
+        link.bound(first);
+        assert link.stage().equals("bound") && link.phase().equals("waiting");
+        timeouts.remove().run();
+        assert resets == 1 && requests == 4;
+        link.connected(first);
+        timeouts.remove().run();
+        link.start(this, true);
+        assert link.phase().equals("connected") && requests == 4;
+
+        assert link.lost(first, false);
+        link.start(this, false);
+        assert !link.lost(first, true);
+        Object second = new Object();
+        link.created(second);
+        link.connected(second);
+        assert !link.lost(first, true);
+        timeouts.remove().run();
+        assert link.phase().equals("connected") && requests == 5;
+
+        assert link.lost(second, true);
+        link.start(this, false);
+        access = false;
+        timeouts.remove().run();
+        assert requests == 6 && link.phase().equals("idle");
+        link.start(this, true);
+        assert resets == 1;
+
+        access = true;
+        failure = new SecurityException();
+        link.start(this, false);
+        assert link.phase().equals("denied");
+        failure = new IllegalStateException();
+        link.start(this, true);
+        assert link.phase().equals("failed");
+        failure = null;
+        link.start(this, true);
+        timeouts.remove().run();
+        timeouts.remove().run();
+        assert link.phase().equals("timeout") && link.repairing();
+        link.created(second);
+        link.connected(second);
+        assert link.phase().equals("connected");
+        link.revoked();
+        assert link.phase().equals("idle");
+        System.out.println("Notification listener lifecycle OK");
+    }
+
+    public static void main(String[] args) { new ListenerLinkTest().run(); }
+}

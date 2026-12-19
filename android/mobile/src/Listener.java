@@ -2,6 +2,7 @@ package local.taskflow.mobile;
 
 import android.app.*;
 import android.content.*;
+import android.content.pm.PackageManager;
 import android.os.*;
 import android.service.notification.*;
 import java.util.concurrent.*;
@@ -10,22 +11,50 @@ import org.json.*;
 public final class Listener extends NotificationListenerService {
     // FIFO, including bursts. Never overwrite an earlier callback for the same notification ID.
     private static final Executor worker = Executors.newSingleThreadExecutor();
-    private static volatile boolean connected;
+    private static final ListenerLink link = new ListenerLink();
     private static volatile String lastResult = "";
     private static volatile long lastTime;
-    private static long lastBind;
     private static final String QQ = "com.tencent.mobileqq";
 
-    static synchronized void reconnect(Context context) {
-        long now = SystemClock.elapsedRealtime();
-        if (connected || (lastBind > 0 && now - lastBind < 5000)) return;
-        ComponentName component = new ComponentName(context, Listener.class);
-        try {
-            if (context.getSystemService(NotificationManager.class).isNotificationListenerAccessGranted(component)) {
-                lastBind = now;
+    static boolean authorized(Context context) {
+        return context.getSystemService(NotificationManager.class)
+            .isNotificationListenerAccessGranted(new ComponentName(context, Listener.class));
+    }
+
+    static void connect(Context context, boolean repair) {
+        Context app = context.getApplicationContext();
+        link.start(new ListenerLink.Platform() {
+            @Override public boolean granted() { return authorized(app); }
+            @Override public void later(Runnable callback, int delayMs) {
+                new Handler(Looper.getMainLooper()).postDelayed(callback, delayMs);
+            }
+            @Override public void bind(boolean reset) {
+                ComponentName component = new ComponentName(app, Listener.class);
+                if (reset) resetBinding(app, component);
                 requestRebind(component);
             }
-        } catch (RuntimeException ignored) { report("请在系统设置检查通知使用权"); }
+        }, repair);
+    }
+
+    // Explicit repair only, after checking the grant. Never change the user's permission.
+    private static void resetBinding(Context app, ComponentName component) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            NotificationListenerService.requestUnbind(component);
+            return;
+        }
+        // Older versions only offer instance unbind on an already connected listener.
+        // Re-register just our service, restoring the original manifest override immediately.
+        PackageManager pm = app.getPackageManager();
+        int before = pm.getComponentEnabledSetting(component);
+        if (before != PackageManager.COMPONENT_ENABLED_STATE_DEFAULT &&
+            before != PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
+            throw new IllegalStateException("Listener is disabled");
+        try {
+            pm.setComponentEnabledSetting(component, PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP);
+        } finally {
+            pm.setComponentEnabledSetting(component, before, PackageManager.DONT_KILL_APP);
+        }
     }
 
     private static synchronized void report(String result) {
@@ -33,16 +62,41 @@ public final class Listener extends NotificationListenerService {
         lastResult = result;
     }
 
-    static synchronized String status() {
+    static String status(Context context) {
         try {
-            return new JSONObject().put("connected", connected).put("result", lastResult)
-                .put("time", lastTime).toString();
-        } catch (JSONException ignored) { return "{}"; }
+            String device = (Build.BRAND + " " + Build.MANUFACTURER).toLowerCase(java.util.Locale.ROOT);
+            JSONObject result = new JSONObject()
+                .put("vivo", device.contains("vivo") || device.contains("iqoo"))
+                .put("android", Build.VERSION.RELEASE);
+            boolean access = authorized(context);
+            synchronized (link) {
+                if (!access) link.revoked();
+                result.put("granted", access).put("phase", link.phase()).put("stage", link.stage())
+                    .put("attempts", link.attempts()).put("repair", link.repairing());
+            }
+            try {
+                result.put("restricted", context.getSystemService(ActivityManager.class).isBackgroundRestricted());
+            } catch (RuntimeException ignored) { /* Some vendors don't expose this check. */ }
+            synchronized (Listener.class) {
+                return result.put("result", lastResult).put("time", lastTime).toString();
+            }
+        } catch (JSONException | RuntimeException ignored) { return "{\"phase\":\"unavailable\"}"; }
+    }
+
+    @Override public void onCreate() {
+        super.onCreate();
+        link.created(this);
+    }
+
+    @Override public IBinder onBind(Intent intent) {
+        IBinder binder = super.onBind(intent);
+        if (binder != null) link.bound(this);
+        return binder;
     }
 
     @Override public void onListenerConnected() {
         super.onListenerConnected();
-        connected = true;
+        link.connected(this);
         SharedPreferences state = getSharedPreferences("listener", MODE_PRIVATE);
         long cutoff = Math.max(state.getLong("disconnected", Long.MAX_VALUE),
             System.currentTimeMillis() - 300000L);
@@ -58,20 +112,27 @@ public final class Listener extends NotificationListenerService {
         } catch (RuntimeException ignored) { report("已连接，未能补查近期通知"); }
     }
 
-    @Override public void onListenerDisconnected() {
-        super.onListenerDisconnected();
-        connected = false;
+    private void lost(boolean destroyed) {
+        if (!link.lost(this, destroyed)) return;
         getSharedPreferences("listener", MODE_PRIVATE).edit()
             .putLong("disconnected", System.currentTimeMillis()).apply();
-        reconnect(this);
-        Handler retry = new Handler(Looper.getMainLooper());
         Context app = getApplicationContext();
-        for (long delay : new long[]{6000L, 20000L, 60000L})
-            retry.postDelayed(() -> reconnect(app), delay);
+        connect(app, false);
+        Handler retry = new Handler(Looper.getMainLooper());
+        for (long delay : new long[]{20000L, 60000L}) {
+            retry.postDelayed(() -> {
+                if (link.phase().equals("timeout") && !link.repairing()) connect(app, false);
+            }, delay);
+        }
+    }
+
+    @Override public void onListenerDisconnected() {
+        super.onListenerDisconnected();
+        lost(false);
     }
 
     @Override public void onDestroy() {
-        connected = false;
+        lost(true);
         super.onDestroy();
     }
 

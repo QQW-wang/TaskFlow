@@ -31,9 +31,9 @@ declare global {
       request(path: string, method: string, data: string): string
       remindersEnabled(): boolean
       manageReminders(): void
-      hasAccess(): boolean
       listenerStatus(): string
-      reconnect(): void
+      repairListener(): string
+      openAppSettings(): void
       openAccessSettings(): void
     }
     taskFlowBack?: () => boolean

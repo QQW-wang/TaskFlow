@@ -49,25 +49,38 @@ public final class Home extends Activity {
             });
         }
 
-        @JavascriptInterface public String listenerStatus() { return Listener.status(); }
+        @JavascriptInterface public String listenerStatus() { return Listener.status(Home.this); }
 
-        @JavascriptInterface public void reconnect() {
-            runOnUiThread(() -> Listener.reconnect(Home.this));
+        @JavascriptInterface public String repairListener() {
+            Listener.connect(Home.this, true);
+            return Listener.status(Home.this);
         }
 
-        @JavascriptInterface public boolean hasAccess() {
-            return getSystemService(NotificationManager.class).isNotificationListenerAccessGranted(
-                new ComponentName(Home.this, Listener.class));
+        @JavascriptInterface public void openAppSettings() {
+            runOnUiThread(() -> {
+                if (!openSettings(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.fromParts("package", getPackageName(), null))))
+                    Toast.makeText(Home.this, "请长按 TaskFlow 图标，打开应用信息", Toast.LENGTH_LONG).show();
+            });
         }
 
         @JavascriptInterface public void openAccessSettings() {
             runOnUiThread(() -> {
-                try {
-                    startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
-                } catch (ActivityNotFoundException e) {
-                    Toast.makeText(Home.this, "请在系统设置中搜索「通知使用权」", Toast.LENGTH_LONG).show();
+                if (Build.VERSION.SDK_INT >= 30) {
+                    String component = new ComponentName(Home.this, Listener.class).flattenToString();
+                    if (openSettings(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+                        .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, component))) return;
                 }
+                if (!openSettings(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)))
+                    Toast.makeText(Home.this, "请在系统设置中搜索「通知使用权」", Toast.LENGTH_LONG).show();
             });
+        }
+
+        private boolean openSettings(Intent intent) {
+            try {
+                startActivity(intent);
+                return true;
+            } catch (ActivityNotFoundException | SecurityException e) { return false; }
         }
     }
 
@@ -126,7 +139,7 @@ public final class Home extends Activity {
     @Override protected void onResume() {
         super.onResume();
         web.onResume();
-        Listener.reconnect(this);
+        Listener.connect(this, false);
         Alarm.refresh(this);
         web.evaluateJavascript("window.dispatchEvent(new Event('taskflow-resume'))", null);
     }

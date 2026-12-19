@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import ListenerPanel from './ListenerPanel.vue'
 import QrcodeVue from 'qrcode.vue'
 import {
   MessagesSquare,
@@ -34,20 +35,6 @@ type Item = {
 }
 const props = defineProps<{ version: string; tasks: Task[] }>()
 const emit = defineEmits<{ refresh: []; notify: [string]; edit: [Task] }>()
-const granted = ref(false)
-const listener = ref<{ connected?: boolean; time?: number; result?: string }>({})
-function updateAccess() {
-  if (!mobile) return
-  granted.value = window.TaskFlowMobile.hasAccess()
-  listener.value = JSON.parse(window.TaskFlowMobile.listenerStatus())
-}
-function reconnect() {
-  window.TaskFlowMobile.reconnect()
-  emit('notify', '已请求系统重连，稍后检查监听状态')
-}
-function authorize() {
-  window.TaskFlowMobile.openAccessSettings()
-}
 const settings = ref<Settings>(),
   sources = ref(''),
   mode = ref('review'),
@@ -229,19 +216,12 @@ async function copy() {
 }
 onMounted(async () => {
   if (mobile) await load()
-  updateAccess()
-  if (mobile) window.addEventListener('taskflow-resume', updateAccess)
   await run(async () => {
     const data = await api<Settings>('/qq/settings')
     reset(data)
     if (!data.sources.length && !items.value.length) tab.value = '连接设置'
   })
-  if (mobile) {
-    timer = window.setInterval(() => {
-      if (!document.hidden && tab.value === '连接设置') updateAccess()
-    }, 2500)
-    return
-  }
+  if (mobile) return
   await load()
   timer = window.setInterval(async () => {
     if (tab.value === '连接设置' && !document.hidden && !busy.value) {
@@ -252,7 +232,6 @@ onMounted(async () => {
   }, 8000)
 })
 onUnmounted(() => {
-  window.removeEventListener('taskflow-resume', updateAccess)
   clearInterval(timer)
 })
 watch(() => props.version, load)
@@ -287,42 +266,7 @@ watch(tab, () => {
     </div>
     <p v-if="error" class="danger" role="alert">{{ error }}</p>
     <template v-if="tab === '连接设置'">
-      <article v-if="mobile" class="box">
-        <h2>
-          <Smartphone />
-          本机通知识别
-        </h2>
-        <p>
-          系统通知使用权可读取其他应用的通知。TaskFlow 只处理名单内的手机 QQ
-          通知，内容留在本机。无需截屏或连接电脑。
-        </p>
-        <p>
-          授权状态 · {{ granted ? '已授权' : '未授权' }} · 已保存
-          {{ settings?.sources.length || 0 }} 个聊天
-        </p>
-        <p class="listen-state" v-if="granted" role="status">
-          <b :class="listener.connected ? 'monitoring' : 'danger'">
-            {{ listener.connected ? '监听已连接' : '监听未连接' }}
-          </b>
-          <span v-if="listener.time">
-            {{ new Date(listener.time).toLocaleTimeString() }} · {{ listener.result }}
-          </span>
-          <span v-else>等候 QQ 新通知</span>
-        </p>
-        <footer>
-          <button
-            v-if="granted && !listener.connected"
-            type="button"
-            class="primary"
-            @click="reconnect"
-          >
-            重新连接
-          </button>
-          <button type="button" class="accent" @click="authorize">
-            {{ granted ? '管理通知使用权' : '开启通知使用权' }}
-          </button>
-        </footer>
-      </article>
+      <ListenerPanel v-if="mobile" :count="settings?.sources.length || 0" />
       <form class="box" @submit.prevent="save">
         <h2>
           <ShieldCheck />
@@ -544,13 +488,9 @@ watch(tab, () => {
   </div>
 </template>
 <style scoped>
-.listen-state,
 .chat-list {
   display: grid;
   gap: 6px;
-}
-.monitoring {
-  color: var(--green);
 }
 .chat-row,
 .add-chat {

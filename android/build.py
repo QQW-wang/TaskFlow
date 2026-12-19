@@ -31,7 +31,7 @@ if not tools.is_dir():
 jdk = Path(os.environ["JAVA_HOME"]) / "bin"
 out = root / "dist"
 out.mkdir(exist_ok=True)
-apk = out / ("TaskFlow-Mobile-2.3.apk" if mobile else "TaskFlow-QQ-2.1.apk")
+apk = out / ("TaskFlow-Mobile-2.3.1.apk" if mobile else "TaskFlow-QQ-2.1.apk")
 local = root / ".local"
 local.mkdir(exist_ok=True, mode=0o700)
 store = local / "android.p12"

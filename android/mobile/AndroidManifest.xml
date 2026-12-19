@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="local.taskflow.mobile" android:versionCode="2" android:versionName="2.3">
+    package="local.taskflow.mobile" android:versionCode="3" android:versionName="2.3.1">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
@@ -21,9 +21,10 @@
                 <action android:name="android.intent.action.TIME_SET"/>
             </intent-filter>
         </receiver>
-        <service android:name=".Listener" android:exported="false"
+        <service android:name=".Listener" android:enabled="true" android:exported="true"
             android:label="TaskFlow · QQ 转任务"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <meta-data android:name="android.service.notification.default_autobind_listenerservice" android:value="true"/>
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService"/>
             </intent-filter>

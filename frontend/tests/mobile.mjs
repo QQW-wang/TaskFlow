@@ -25,12 +25,16 @@ execFileSync(jdk('javac'), [
   jar,
   '-d',
   tmp,
-  ...['Rules', 'Tasks', 'Inbox', 'Store', 'Reminders', 'Capture'].map(
+  ...['Rules', 'Tasks', 'Inbox', 'Store', 'Reminders', 'Capture', 'ListenerLink'].map(
     (name) => 'android/mobile/src/' + name + '.java',
   ),
   'android/mobile/test/Driver.java',
+  'android/mobile/test/ListenerLinkTest.java',
 ])
-execFileSync(jdk('jar'), ['xf', resolve('dist/TaskFlow-Mobile-2.3.apk'), 'assets/mobile.html'], {
+execFileSync(jdk('java'), ['-ea', '-cp', tmp, 'local.taskflow.mobile.ListenerLinkTest'], {
+  stdio: 'inherit',
+})
+execFileSync(jdk('jar'), ['xf', resolve('dist/TaskFlow-Mobile-2.3.1.apk'), 'assets/mobile.html'], {
   cwd: tmp,
 })
 const html = readFileSync(join(tmp, 'assets/mobile.html'), 'utf8')
@@ -266,18 +270,25 @@ async function ui() {
       JSON.stringify(await request(path, method, JSON.parse(data))),
     )
     await page.addInitScript(() => {
-      let access = false
+      const state = { granted: false, phase: 'idle', stage: 'initial', android: '13', vivo: true }
+      window.setListener = (patch) => {
+        Object.assign(state, patch)
+        window.dispatchEvent(new Event('taskflow-resume'))
+      }
       window.TaskFlowMobile = {
         request: window.nativeCall,
         remindersEnabled: () => false,
         manageReminders: () => {},
-        hasAccess: () => access,
-        listenerStatus: () => JSON.stringify({ connected: access }),
-        reconnect: () => {},
-        openAccessSettings: () => {
-          access = true
-          window.dispatchEvent(new Event('taskflow-resume'))
+        listenerStatus: () => JSON.stringify(state),
+        repairListener: () => {
+          Object.assign(state, { phase: 'waiting', attempts: 1, repair: true })
+          return JSON.stringify(state)
         },
+        openAppSettings: () => {
+          window.appInfoOpened = true
+        },
+        openAccessSettings: () =>
+          window.setListener({ granted: true, phase: 'connected', stage: 'connected' }),
       }
     })
     const btn = (name) => page.getByRole('button', { name, exact: true }).first().click()
@@ -314,6 +325,27 @@ async function ui() {
     await dock('QQ 收件箱')
     await btn('连接设置')
     await page.locator('.chat-row').nth(1).waitFor()
+    await btn('开启通知使用权')
+    await page.getByText('监听已连接').waitFor()
+    const update = (patch) => page.evaluate((p) => window.setListener(p), patch)
+    await update({ phase: 'timeout', stage: 'initial', attempts: 2 })
+    await page.getByText('监听连接超时').waitFor()
+    await page.getByText('iQOO / vivo').waitFor()
+    assert.equal(await page.getByText('等候 QQ 新通知').count(), 0)
+    await page.waitForTimeout(250)
+    await snap('listener-timeout')
+    await btn('应用信息')
+    assert(await page.evaluate(() => window.appInfoOpened))
+    await btn('修复监听')
+    await page.getByText('正在修复监听').waitFor()
+    assert.equal(await page.getByRole('button', { name: '修复监听' }).count(), 0)
+    await update({ phase: 'timeout', stage: 'bound', attempts: 2, repair: true })
+    await page.getByText('修复后仍未连接').waitFor()
+    await page.getByText('已收到绑定请求', { exact: false }).waitFor()
+    await update({ phase: 'denied', repair: false })
+    await page.getByText('系统拒绝了连接请求').waitFor()
+    await update({ phase: 'idle', granted: false })
+    await page.getByText('需要通知使用权').waitFor()
     await btn('开启通知使用权')
     await page.getByText('监听已连接').waitFor()
     await page.locator('.chat-list').evaluate((el) => el.scrollIntoView({ block: 'center' }))
