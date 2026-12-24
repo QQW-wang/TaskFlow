@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { Trash2, X, Plus, ChevronUp } from '@lucide/vue'
-import { api, mobile, states, levels, local, type Project, type Task } from './data'
+import { api, getVersion, mobile, states, levels, local, type Project, type Task } from './data'
 const props = defineProps<{ task: Partial<Task>; projects: Project[]; reminders: boolean }>()
 const emit = defineEmits<{ close: []; saved: []; remove: [id: number] }>()
 const dialog = ref<HTMLDialogElement>(),
@@ -9,6 +9,7 @@ const dialog = ref<HTMLDialogElement>(),
   busy = ref(false),
   step = ref('')
 const t = props.task
+const opened = getVersion()
 const draft = ref({
   title: t.title ?? '',
   description: t.description ?? '',
@@ -28,19 +29,28 @@ function add() {
     step.value = ''
   }
 }
+function remove() {
+  if (opened !== getVersion()) err.value = '同步后任务已更新，请重新打开'
+  else if (t.id) emit('remove', t.id)
+}
 async function save() {
   if (busy.value) return
   add()
   busy.value = true
   const d = draft.value
   try {
-    await api('/tasks' + (t.id ? '/' + t.id : ''), t.id ? 'PATCH' : 'POST', {
-      ...d,
-      due_date: d.due_date ? new Date(d.due_date).toISOString() : null,
-      reminder_minutes: d.due_date ? d.reminder_minutes : null,
-      planned_date: d.planned_date || null,
-      tags: [...new Set(d.tags.split(/[\s,，#]+/).filter(Boolean))],
-    })
+    await api(
+      '/tasks' + (t.id ? '/' + t.id : ''),
+      t.id ? 'PATCH' : 'POST',
+      {
+        ...d,
+        due_date: d.due_date ? new Date(d.due_date).toISOString() : null,
+        reminder_minutes: d.due_date ? d.reminder_minutes : null,
+        planned_date: d.planned_date || null,
+        tags: [...new Set(d.tags.split(/[\s,，#]+/).filter(Boolean))],
+      },
+      opened,
+    )
     emit('saved')
   } catch (e) {
     err.value = (e as Error).message
@@ -159,7 +169,7 @@ onMounted(() => dialog.value?.showModal())
       </div>
       <small class="danger" role="alert">{{ err }}</small>
       <footer>
-        <button type="button" v-if="t.id" class="danger" @click="emit('remove', t.id)">
+        <button type="button" v-if="t.id" class="danger" @click="remove">
           <Trash2 />
           移到回收站
         </button>

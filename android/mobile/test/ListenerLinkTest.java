@@ -82,8 +82,61 @@ public final class ListenerLinkTest implements ListenerLink.Platform {
         assert link.phase().equals("connected");
         link.revoked();
         assert link.phase().equals("idle");
-        System.out.println("Notification listener lifecycle OK");
     }
 
-    public static void main(String[] args) { new ListenerLinkTest().run(); }
+    void revokeDuringRepair() {
+        access = true;
+        link.start(this, true);
+        Object service = new Object();
+        link.created(service);
+        link.bound(service);
+        assert requests == 1 && resets == 1 && link.repairing();
+
+        // The settings screen observes revocation before the retry timer fires.
+        access = false;
+        link.revoked();
+        assert link.phase().equals("idle") && link.stage().equals("initial");
+        assert !link.repairing() && link.attempts() == 0;
+        assert !link.lost(service, true);
+
+        access = true;
+        link.start(this, false);
+        timeouts.remove().run(); // Old repair timer must not consume the new retry.
+        assert requests == 2 && resets == 1 && timeouts.size() == 1;
+        assert link.phase().equals("waiting") && link.attempts() == 1;
+        timeouts.remove().run();
+        assert requests == 3 && link.attempts() == 2;
+        Object replacement = new Object();
+        link.created(replacement);
+        link.bound(replacement);
+        link.connected(replacement);
+        timeouts.remove().run();
+        assert link.phase().equals("connected") && timeouts.isEmpty();
+    }
+
+    void reconnectAfterTimeout() {
+        access = true;
+        Object service = new Object();
+        link.created(service);
+        link.bound(service);
+        link.connected(service);
+        assert link.lost(service, false);
+        link.start(this, false);
+        timeouts.remove().run();
+        timeouts.remove().run();
+        assert link.phase().equals("timeout") && link.stage().equals("disconnected");
+        // A delayed confirmation can arrive without another onCreate.
+        link.bound(service);
+        link.connected(service);
+        link.start(this, true);
+        assert link.phase().equals("connected") && link.stage().equals("connected");
+        assert requests == 2 && resets == 0 && timeouts.isEmpty();
+    }
+
+    public static void main(String[] args) {
+        new ListenerLinkTest().run();
+        new ListenerLinkTest().revokeDuringRepair();
+        new ListenerLinkTest().reconnectAfterTimeout();
+        System.out.println("Notification listener lifecycle OK");
+    }
 }

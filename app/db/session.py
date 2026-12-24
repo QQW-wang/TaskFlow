@@ -1,6 +1,7 @@
 """异步数据库引擎与会话工厂。"""
 
 from collections.abc import AsyncGenerator
+from sqlalchemy.pool import NullPool
 
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
@@ -15,6 +16,12 @@ engine = create_async_engine(
     settings.database_url,
     echo=settings.sql_echo,
     pool_pre_ping=True,
+    # The desktop and LAN servers run on separate event loops.
+    **(
+        {"poolclass": NullPool}
+        if settings.database_url.startswith("sqlite+aiosqlite:///")
+        else {}
+    ),
 )
 
 # expire_on_commit=False：commit 后 ORM 对象仍然可用，方便直接把对象序列化返回。

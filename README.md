@@ -1,9 +1,17 @@
-# TaskFlow 2.3.1 · 个人日程与任务管理
+# TaskFlow 2.4 · 个人日程与任务管理
 
-- **手机独立使用**　安装 `TaskFlow-Mobile-2.3.1.apk`，免登录，任务和 QQ 识别都在本机完成。支持同时配置多个聊天、批量处理通知和补充关键词。详见[安卓独立版安装、使用与构建](docs/android.md)。
-- **电脑使用**　运行 `start.cmd`。如需把安卓 QQ 通知转交电脑处理，可用 `start-phone.cmd` 搭配旧版通知助手。详见[电脑端 QQ 智能收件箱与通知助手](docs/qq.md)。两个版本的任务库相互独立。
+- **手机独立使用**　安装 `TaskFlow-Mobile-2.4.apk`，免登录，任务和 QQ 识别都在本机完成。详见[安卓独立版安装、使用与构建](docs/android.md)。
+- **手机与电脑共享数据**　电脑运行 `start-phone.cmd`，登录后在「跨端同步」生成配对码。手机进入「我的 → 跨端同步」，配对并确认合并。详见[双向同步说明](docs/sync.md)。
+- **电脑单独使用**　运行 `start.cmd`。旧版助手的通知转交功能见[电脑端 QQ 智能收件箱与通知助手](docs/qq.md)。
+
 
 Vue 3、TypeScript、Vite、FastAPI、SQLAlchemy 2.0。保留 v1 认证、任务和统计接口，增加工作空间、专注记录和数据库迁移。旧版 [构建笔记](docs/项目构建文档.md) 仅供了解最初的 FastAPI 实现。
+
+## 开发交接
+
+在新对话中继续开发时，从 [项目交接](PROJECT_CONTEXT.md) 和 [协作规则](AGENTS.md) 开始。排查故障看 [已知问题](KNOWN_ISSUES.md)，安排后续工作看 [路线图](ROADMAP.md)，查看历史变更看 [更新记录](CHANGELOG.md)。
+
+可以直接说「请读取仓库的 AGENTS.md 和 PROJECT_CONTEXT.md，核对当前分支和未提交改动，继续处理 TF-001」。按需替换最后的任务。运行 `python scripts/check_context.py` 可离线检查交接文档的本地链接和安卓版本。
 
 ## 版本演进
 
@@ -14,6 +22,7 @@ Vue 3、TypeScript、Vite、FastAPI、SQLAlchemy 2.0。保留 v1 认证、任务
 | [2.2](https://github.com/QQW-wang/TaskFlow/tree/release/v2.2) | 安卓端独立运行，任务、QQ 识别和到期提醒均在本机完成 | [与上版比较](https://github.com/QQW-wang/TaskFlow/compare/a020b8f421d7ad237948f2e31fe6a843c201e601...release/v2.2) |
 | [2.3](https://github.com/QQW-wang/TaskFlow/tree/release/v2.3) | 支持多聊天名单、连续通知、短时去重和自定义关键词 | [与上版比较](https://github.com/QQW-wang/TaskFlow/compare/release/v2.2...release/v2.3) |
 | [2.3.1](https://github.com/QQW-wang/TaskFlow/tree/release/v2.3.1) | 区分授权与连接状态，新增超时重试、手动修复和 iQOO 排查指引 | [与上版比较](https://github.com/QQW-wang/TaskFlow/compare/release/v2.3...release/v2.3.1) |
+| 2.4 | 局域网配对、双向同步与离线冲突选择 | [使用与验证](docs/sync.md) |
 
 安卓版本按开发记录补录，提交时间为整理时间。旧版源码重新构建后，已与对应原 APK 核对程序代码、页面、清单和资源。仓库仅保存源码，安装包请按[构建说明](docs/android.md)生成。
 

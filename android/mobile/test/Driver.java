@@ -33,8 +33,20 @@ public final class Driver implements Store.Sql {
         JSONObject data = request.getJSONObject("data");
         Store store = new Store(this);
         switch (path) {
-            case "upgrade": Store.createSeen(this); return true;
+            case "upgrade": Store.upgrade(this, data.optInt("from", 1)); return true;
             case "create": Store.create(this); return true;
+            case "changes": return SyncData.changes(store);
+            case "apply": return SyncData.apply(store, data.getJSONArray("sent"), data.getJSONArray("records"));
+            case "peer": return new SyncPeer(data.getString("code")).ip;
+            case "loopback":
+                SyncPeer peer = new SyncPeer(data.getString("code"));
+                boolean pairing = data.getBoolean("pairing");
+                java.net.URL url = new java.net.URL("https://127.0.0.1:" + data.getInt("port")
+                    + "/api/v1/sync/" + (pairing ? "connect" : "exchange"));
+                javax.net.ssl.HttpsURLConnection connection =
+                    (javax.net.ssl.HttpsURLConnection)url.openConnection(java.net.Proxy.NO_PROXY);
+                JSONObject reply = peer.send(connection, pairing, data.getJSONObject("body"));
+                return pairing ? peer.paired(reply) : reply;
             case "alarms":
                 Reminders plan = Reminders.collect(store, data.getLong("now"));
                 return new JSONObject().put("count", plan.count).put("next", plan.next);

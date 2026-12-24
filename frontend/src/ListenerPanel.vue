@@ -95,7 +95,7 @@ onUnmounted(() => {
         {{ stages[link.stage] }} · Android {{ link.android }}
       </span>
       <span v-else>
-        系统授权覆盖其他应用的通知。TaskFlow 只识别名单内的 QQ 通知，内容留在本机。
+        系统授权覆盖其他应用的通知。仅识别名单内的 QQ 通知。开启跨端同步后，已生成的任务会共享到电脑。
       </span>
     </div>
     <p v-if="link.restricted" class="danger">

@@ -20,7 +20,14 @@ public final class Home extends Activity {
         @JavascriptInterface public String request(String path, String method, String json) {
             try {
                 JSONObject data = new JSONObject(json);
-                Object result = Database.open(Home.this).transaction(store -> store.request(path, method, data));
+                Object result;
+                synchronized (WorkspaceSync.class) {
+                    if (data.has("_revision")) {
+                        WorkspaceSync.checkVersion(Home.this, data.getLong("_revision"));
+                        data.remove("_revision");
+                    }
+                    result = Database.open(Home.this).transaction(store -> store.request(path, method, data));
+                }
                 if (path.startsWith("/tasks") && !"GET".equals(method)) Alarm.refresh(Home.this);
                 return new JSONObject().put("data", result).toString();
             } catch (IllegalArgumentException e) {
@@ -50,6 +57,12 @@ public final class Home extends Activity {
         }
 
         @JavascriptInterface public String listenerStatus() { return Listener.status(Home.this); }
+
+        @JavascriptInterface public String syncStatus() { return WorkspaceSync.status(Home.this); }
+
+        @JavascriptInterface public void syncCommand(String action, String input) {
+            WorkspaceSync.command(Home.this, action, input);
+        }
 
         @JavascriptInterface public String repairListener() {
             Listener.connect(Home.this, true);

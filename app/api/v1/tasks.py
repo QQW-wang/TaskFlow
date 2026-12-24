@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import CurrentUser, DbSession
 from app.api.v1.workspace import owned_project
 from app.models import FocusSession, Suggestion
+from app.models.sync import new_id, successor
 from sqlalchemy import update
 from app.models.task import Task, TaskPriority, TaskStatus
 from app.schemas.task import (
@@ -163,8 +164,10 @@ async def apply_changes(db, task, data):
             due = advance(task.due_date, task.repeat_rule)
         except (ValueError, OverflowError):
             raise HTTPException(422, "重复日期超出范围") from None
+        task.sync_id = task.sync_id or new_id()
         db.add(
             Task(
+                sync_id=successor(task.sync_id),
                 owner_id=task.owner_id,
                 title=task.title,
                 description=task.description,

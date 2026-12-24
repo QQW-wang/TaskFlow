@@ -74,7 +74,10 @@ final class Tasks {
             } else task.put("completed_at", JSONObject.NULL);
         }
         store.save("task", task);
-        if (next != null) store.save("task", next);
+        if (next != null) {
+            store.save("task", next);
+            SyncData.successor(store, task.getLong("id"), next.getLong("id"));
+        }
         return task;
     }
 }

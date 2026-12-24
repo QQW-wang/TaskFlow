@@ -32,6 +32,8 @@ declare global {
       remindersEnabled(): boolean
       manageReminders(): void
       listenerStatus(): string
+      syncStatus(): string
+      syncCommand(action: string, input: string): void
       repairListener(): string
       openAppSettings(): void
       openAccessSettings(): void
@@ -51,8 +53,23 @@ export function signout() {
   localStorage.removeItem(key)
   location.reload()
 }
-export async function api<T = void>(path: string, method = 'GET', data?: unknown): Promise<T> {
+// Version of the last workspace loaded into the view. Editors keep their opening version.
+let version = 0
+export function setVersion(value: number) {
+  version = value
+}
+export function getVersion() {
+  return version
+}
+export async function api<T = void>(
+  path: string,
+  method = 'GET',
+  data?: unknown,
+  expected = version,
+): Promise<T> {
+  const write = method !== 'GET' && /^\/(tasks|projects|focus)(\/|$)/.test(path)
   if (mobile) {
+    if (write) data = Object.assign({}, data, { _revision: expected })
     const result = JSON.parse(
       await window.TaskFlowMobile.request(path, method, JSON.stringify(data ?? {})),
     )
@@ -65,6 +82,7 @@ export async function api<T = void>(path: string, method = 'GET', data?: unknown
     headers: {
       'Content-Type': 'application/json',
       ...(auth ? { Authorization: 'Bearer ' + auth } : {}),
+      ...(write ? { 'X-TaskFlow-Version': String(expected) } : {}),
     },
     body: data === undefined ? undefined : JSON.stringify(data),
   })

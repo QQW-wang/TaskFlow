@@ -21,9 +21,12 @@ import {
   Undo2,
   OctagonAlert,
   MessagesSquare,
+  RefreshCw,
 } from '@lucide/vue'
 import {
   api,
+  setVersion,
+  getVersion,
   day,
   due,
   collect,
@@ -40,6 +43,8 @@ import Editor from './Editor.vue'
 import Workspace from './Workspace.vue'
 import QQInbox from './QQInbox.vue'
 import Insights from './Insights.vue'
+import SyncPanel from './SyncPanel.vue'
+import { useWorkspaceSync } from './sync'
 
 const nav = [
   { name: '今天', icon: Sun },
@@ -133,15 +138,23 @@ function count(n: string) {
 }
 function notify(text: string, action?: () => void) {
   message.value = text
-  undo.value = action
+  undo.value = action && guard(action)
   clearTimeout(toast)
   toast = window.setTimeout(() => (message.value = ''), action ? 7000 : 5000)
 }
 function warn(e: unknown) {
   notify(e instanceof Error ? e.message : String(e))
 }
+function guard(action: () => void) {
+  const expected = getVersion()
+  return () => {
+    if (expected !== getVersion()) return warn('同步后记录已更新，请重新检查')
+    action()
+  }
+}
 async function reload() {
   const rev = ++request
+  const baseline = connection.value?.version ?? connection.value?.revision ?? 0
   loading.value = true
   try {
     const [a, b, p, f] = await Promise.all([
@@ -154,6 +167,11 @@ async function reload() {
       tasks.value = a.concat(b)
       projects.value = p
       sessions.value = f
+      setVersion(baseline)
+      if (project.value && !p.some((item) => item.id === project.value)) {
+        project.value = null
+        view.value = '全部任务'
+      }
     }
   } catch (e) {
     warn(e)
@@ -163,6 +181,7 @@ async function reload() {
 }
 async function login(u: User) {
   user.value = u
+  await refresh().catch(warn)
   void sync()
   await reload()
 }
@@ -213,7 +232,9 @@ function saved() {
   notify('任务已保存')
   reload()
 }
+let opened = 0
 function show(which: string, p?: Project) {
+  opened = getVersion()
   panel.value = which
   menu.value = false
   err.value = ''
@@ -222,16 +243,21 @@ function show(which: string, p?: Project) {
 }
 let confirmFn: () => void
 function confirm(msg: string, fn: () => void) {
-  confirmFn = fn
+  confirmFn = guard(fn)
   show(msg)
 }
 async function saveProject() {
   const { name, color, id } = form.value
   try {
-    const p = await api<Project>(id ? '/projects/' + id : '/projects', id ? 'PUT' : 'POST', {
-      name,
-      color,
-    })
+    const p = await api<Project>(
+      id ? '/projects/' + id : '/projects',
+      id ? 'PUT' : 'POST',
+      {
+        name,
+        color,
+      },
+      opened,
+    )
     modal.value?.close()
     await reload()
     navigate('项目', p.id)
@@ -240,6 +266,10 @@ async function saveProject() {
   }
 }
 function deleteProject() {
+  if (opened !== getVersion()) {
+    err.value = '同步后项目已更新，请重新打开'
+    return
+  }
   const id = project.value
   confirm('移除项目？任务会保留在全部任务中。', () => {
     navigate('全部任务')
@@ -299,6 +329,7 @@ function manageReminders() {
 }
 const badges = ref(0)
 const inboxVersion = ref('')
+const { state: connection, command, refresh } = useWorkspaceSync(reload, warn)
 let syncTimer: number,
   syncing = false
 async function sync() {
@@ -310,6 +341,7 @@ async function sync() {
     const version = JSON.stringify(data)
     if (inboxVersion.value && version !== inboxVersion.value) await reload()
     inboxVersion.value = version
+    await refresh(!editing.value && !modal.value?.open)
   } catch {
     /* Temporary network failure. Retry while the page is visible. */
   } finally {
@@ -337,7 +369,7 @@ onMounted(async () => {
   if (mobile) {
     window.taskFlowBack = back
     window.addEventListener('taskflow-resume', resume)
-    await login({ id: 1, username: '本机空间', email: '数据仅保存在此手机' })
+    await login({ id: 1, username: '本机空间', email: '支持离线使用' })
     pending.value = false
   } else if (token())
     try {
@@ -400,6 +432,12 @@ onUnmounted(() => {
           <component :is="n.icon" />
           {{ n.name }}
           <span v-if="n.name === '智能收件箱' && badges">{{ badges }}</span>
+        </button>
+        <button @click="show('跨端同步')">
+          <RefreshCw />
+          跨端同步
+          <span v-if="connection?.conflicts?.length">待处理</span>
+          <span v-else-if="connection?.error">请检查</span>
         </button>
       </nav>
       <button class="account" @click="show('个人设置')">
@@ -504,12 +542,18 @@ onUnmounted(() => {
       @close="editing = undefined"
       @remove="remove"
     />
-    <dialog ref="modal" class="small-dialog">
+    <dialog ref="modal" class="small-dialog" @close="panel = ''">
       <header>
         <h2>{{ panel }}</h2>
         <button aria-label="关闭" @click="modal?.close()"><X /></button>
       </header>
-      <template v-if="panel === '个人设置'">
+      <SyncPanel
+        v-if="panel === '跨端同步'"
+        :state="connection"
+        @command="command"
+        @refresh="refresh()"
+      />
+      <template v-else-if="panel === '个人设置'">
         <p>{{ user.username }} · {{ user.email }}</p>
         <label>
           外观
@@ -519,8 +563,12 @@ onUnmounted(() => {
             <option value="dark">深色</option>
           </select>
         </label>
+        <button class="accent" @click="show('跨端同步')">
+          <RefreshCw />
+          跨端同步
+        </button>
         <template v-if="mobile">
-          <p>任务不会自动同步到电脑。卸载或清除应用数据会删除本机记录。</p>
+          <p>卸载或清除应用数据会删除本机记录。</p>
           <button class="accent" @click="manageReminders">
             <CalendarClock />
             {{ reminders ? '管理系统任务提醒' : '开启系统任务提醒' }}

@@ -18,9 +18,16 @@ final class Store {
 
     static void create(Sql db) {
         createSeen(db);
+        SyncData.create(db);
         db.exec("CREATE TABLE entries (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, " +
             "body TEXT NOT NULL, state TEXT NOT NULL, fingerprint TEXT UNIQUE)");
         db.exec("CREATE INDEX by_kind ON entries(kind, state, id)");
+    }
+
+    static void upgrade(Sql db, int from) {
+        if (from < 1 || from > 2) throw new IllegalStateException("Unsupported database version");
+        if (from == 1) createSeen(db);
+        SyncData.create(db);
     }
 
     final Sql db;
@@ -129,6 +136,11 @@ final class Store {
                 if (parts[3].equals("purge") && method.equals("DELETE")) {
                     remove("task", id);
                     Inbox.forgetTask(this, id);
+                    JSONArray sessions = list("focus");
+                    for (int i = 0; i < sessions.length(); i++) {
+                        JSONObject s = sessions.getJSONObject(i);
+                        if (s.optLong("task_id") == id) save("focus", s.put("task_id", JSONObject.NULL));
+                    }
                     return JSONObject.NULL;
                 }
             }

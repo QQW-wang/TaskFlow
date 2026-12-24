@@ -25,16 +25,24 @@ execFileSync(jdk('javac'), [
   jar,
   '-d',
   tmp,
-  ...['Rules', 'Tasks', 'Inbox', 'Store', 'Reminders', 'Capture', 'ListenerLink'].map(
-    (name) => 'android/mobile/src/' + name + '.java',
-  ),
+  ...[
+    'Rules',
+    'Tasks',
+    'Inbox',
+    'Store',
+    'Reminders',
+    'Capture',
+    'ListenerLink',
+    'SyncData',
+    'SyncPeer',
+  ].map((name) => 'android/mobile/src/' + name + '.java'),
   'android/mobile/test/Driver.java',
   'android/mobile/test/ListenerLinkTest.java',
 ])
 execFileSync(jdk('java'), ['-ea', '-cp', tmp, 'local.taskflow.mobile.ListenerLinkTest'], {
   stdio: 'inherit',
 })
-execFileSync(jdk('jar'), ['xf', resolve('dist/TaskFlow-Mobile-2.3.1.apk'), 'assets/mobile.html'], {
+execFileSync(jdk('jar'), ['xf', resolve('dist/TaskFlow-Mobile-2.4.apk'), 'assets/mobile.html'], {
   cwd: tmp,
 })
 const html = readFileSync(join(tmp, 'assets/mobile.html'), 'utf8')
@@ -170,11 +178,16 @@ async function logic() {
   console.log('Mobile Java + SQLite OK')
 }
 async function captureTests() {
-  // Simulate a v1 database with existing records. Upgrade must only add the digest index.
+  // Upgrade existing v1 and v2 databases without rewriting local entries.
   const before = db.prepare('SELECT * FROM entries ORDER BY id').all()
   assert(before.length > 0)
-  db.exec('DROP TABLE qq_seen')
+  db.exec('DROP TABLE qq_seen; DROP TABLE sync_map')
   await api('upgrade')
+  assert.deepEqual(db.prepare('SELECT * FROM entries ORDER BY id').all(), before)
+  db.exec("INSERT INTO qq_seen(digest, last_ms) VALUES ('synthetic', 100)")
+  db.exec('DROP TABLE sync_map')
+  await api('upgrade', 'POST', { from: 2 })
+  assert.equal(db.prepare('SELECT last_ms FROM qq_seen').get().last_ms, 100)
   assert.deepEqual(db.prepare('SELECT * FROM entries ORDER BY id').all(), before)
   db.exec('DELETE FROM entries; DELETE FROM qq_seen')
   const names = ['课程群', '项目群', '小王']
@@ -276,6 +289,27 @@ async function ui() {
         window.dispatchEvent(new Event('taskflow-resume'))
       }
       window.TaskFlowMobile = {
+        syncStatus: () => JSON.stringify(sync),
+        syncCommand: (action, input) => {
+          if (action === 'pair') Object.assign(sync, { paired: true, account: '同步测试' })
+          if (action === 'run') {
+            if (!sync.last) Object.assign(sync, { last: Date.now(), revision: 1 })
+            else
+              sync.conflicts =
+                JSON.parse(input).test === 'pc'
+                  ? []
+                  : [
+                      {
+                        ticket: 'test',
+                        kind: 'task',
+                        phone: { title: '手机版本' },
+                        pc: { title: '电脑版本' },
+                      },
+                    ]
+          }
+          if (action === 'forget') Object.assign(sync, { paired: false, auto: false })
+          if (action === 'auto') sync.auto = input === 'on'
+        },
         request: window.nativeCall,
         remindersEnabled: () => false,
         manageReminders: () => {},
@@ -290,6 +324,7 @@ async function ui() {
         openAccessSettings: () =>
           window.setListener({ granted: true, phase: 'connected', stage: 'connected' }),
       }
+      const sync = { paired: false, conflicts: [] }
     })
     const btn = (name) => page.getByRole('button', { name, exact: true }).first().click()
     const dock = (name) => page.locator('.dock button').filter({ hasText: name }).click()
@@ -298,6 +333,20 @@ async function ui() {
       if (await page.locator('.toast').isVisible()) await btn('关闭提示')
     }
     await page.goto(url)
+    await dock('我的')
+    await page.locator('dialog').getByText('跨端同步').click()
+    await page.getByLabel('电脑配对码').fill('synthetic')
+    await btn('配对电脑')
+    await btn('确认合并并同步')
+    await page.getByRole('checkbox').check()
+    await btn('立即同步')
+    await page.getByText('保留电脑版本').click()
+    await btn('确认选择并同步')
+    await btn('断开连接并保留本机数据')
+    await page.getByLabel('电脑配对码').waitFor()
+    await snap('sync')
+    await btn('关闭')
+    await closeToast()
     await page.locator('.quick input').fill('离线阅读')
     await page.locator('.quick input').press('Enter')
     await page.locator('.task strong').getByText('离线阅读').waitFor()

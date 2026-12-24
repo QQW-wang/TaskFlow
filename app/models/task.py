@@ -10,6 +10,7 @@ from sqlalchemy import JSON, DateTime, ForeignKey, String, Text, false, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
+from app.models.sync import SharedRow
 
 if TYPE_CHECKING:
     from app.models.user import User
@@ -27,7 +28,7 @@ class TaskPriority(str, Enum):
     HIGH = "high"
 
 
-class Task(Base):
+class Task(SharedRow, Base):
     __tablename__ = "tasks"
 
     id: Mapped[int] = mapped_column(primary_key=True)

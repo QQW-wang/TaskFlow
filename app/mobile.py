@@ -13,6 +13,7 @@ from fastapi import FastAPI
 import uvicorn
 
 from app.api.v1.qq import devices
+from app.api.v1.sync import gateway
 
 
 def certificate(folder, ip):
@@ -55,6 +56,14 @@ def certificate(folder, ip):
     return cert
 
 
+def gateway_app():
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.mobile = True
+    app.include_router(devices, prefix="/api/v1")
+    app.include_router(gateway, prefix="/api/v1")
+    return app
+
+
 def start_gateway(folder):
     ranges = [ip_network(r) for r in ("192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12")]
     candidates = [
@@ -71,9 +80,7 @@ def start_gateway(folder):
     if chosen not in candidates:
         raise SystemExit("请选择上面列出的地址")
     cert = certificate(folder, ip_address(chosen))
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.mobile = True
-    app.include_router(devices, prefix="/api/v1")
+    app = gateway_app()
     server = uvicorn.Server(
         uvicorn.Config(
             app,

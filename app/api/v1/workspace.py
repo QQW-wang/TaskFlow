@@ -82,6 +82,7 @@ class FocusInput(BaseModel):
 
 class FocusRead(FocusInput):
     model_config = ConfigDict(from_attributes=True)
+    minutes: int = Field(ge=1, le=1440)
     id: int
     finished_at: datetime
 
