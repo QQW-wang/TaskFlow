@@ -11,6 +11,7 @@ final class WorkspaceSync {
     private static final Executor worker = Executors.newSingleThreadExecutor();
     private static volatile boolean busy;
     private static volatile String error = "";
+    private static volatile boolean retryable;
     private static volatile JSONArray conflicts = new JSONArray();
 
     private static SharedPreferences prefs(Context context) {
@@ -21,10 +22,29 @@ final class WorkspaceSync {
         check(expected == prefs(context).getLong("revision", 0), "电脑已同步新内容，请保留草稿并重新打开最新记录");
     }
 
+    static void taskChanged(Context context) {
+        SharedPreferences p = prefs(context);
+        p.edit().putLong("revision", p.getLong("revision", 0)+1).apply();
+    }
+
+    static void beforeRestore() {
+        check(!busy, "同步正在运行，请稍后再恢复");
+    }
+
+    static void restored(Context context) {
+        SharedPreferences p = prefs(context);
+        p.edit().remove("cursor").putBoolean("auto", false)
+            .putLong("revision", p.getLong("revision", 0)+1).apply();
+        conflicts = new JSONArray();
+        error = "";
+        retryable = false;
+    }
+
     static synchronized String status(Context context) {
         SharedPreferences p = prefs(context);
         try {
             return new JSONObject().put("busy", busy).put("error", error)
+                .put("retryable", retryable)
                 .put("paired", p.contains("peer")).put("account", p.getString("account", ""))
                 .put("auto", p.getBoolean("auto", false)).put("last", p.getLong("last", 0))
                 .put("revision", p.getLong("revision", 0)).put("conflicts", conflicts).toString();
@@ -36,6 +56,7 @@ final class WorkspaceSync {
         Context app = context.getApplicationContext();
         busy = true;
         error = "";
+        retryable = false;
         worker.execute(() -> {
             SharedPreferences p = prefs(app);
             try {
@@ -63,6 +84,7 @@ final class WorkspaceSync {
             } catch (IllegalArgumentException e) {
                 error = e.getMessage();
             } catch (java.io.IOException e) {
+                retryable = "run".equals(action);
                 error = "电脑未连接。请检查同一 Wi-Fi 和 start-phone.cmd，本机可继续使用";
             } catch (Exception e) {
                 error = "同步未完成，请检查两端版本与可用存储空间";
@@ -75,6 +97,15 @@ final class WorkspaceSync {
         check(p.edit().putString("workspace", peer.workspace).commit(), "无法保存账号关联");
         Database db = Database.open(app);
         JSONArray sent = db.transaction(SyncData::changes);
+        // 2.4/2.5 accept and silently discard unfamiliar task fields. Probe without uploading.
+        for (int i = 0; i < sent.length(); i++) {
+            JSONObject value = sent.getJSONObject(i).optJSONObject("value");
+            if (value == null || value.isNull("schedule")) continue;
+            JSONObject support = peer.post(false, new JSONObject()
+                .put("changes", new JSONArray()).put("capabilities", true));
+            check(support.optBoolean("schedule"), "请先将电脑端升级到 2.6 再同步日程");
+            break;
+        }
         JSONObject result = peer.post(false, new JSONObject().put("changes", sent)
             .put("choices", choices).put("cursor", p.getString("cursor", null)));
         if (result.has("conflicts")) {

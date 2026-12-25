@@ -38,7 +38,14 @@ final class SyncData {
         List<String[]> rows = store.db.query("SELECT uid FROM sync_map WHERE id=?", id);
         String uid = rows.isEmpty() ? random() : rows.get(0)[0];
         if (rows.isEmpty()) track(store, id, "task", uid);
-        track(store, Long.toString(child), "task", hash("next:" + uid).substring(0, 32));
+        String next = hash("next:" + uid).substring(0, 32);
+        // Restoring an earlier date can leave a pending deletion for the next occurrence.
+        List<String[]> prior = store.db.query("SELECT m.id,coalesce(e.id,0) FROM sync_map m " +
+            "LEFT JOIN entries e ON e.id=m.id WHERE m.kind='task' AND m.uid=?", next);
+        if (prior.isEmpty()) track(store, Long.toString(child), "task", next);
+        else if ("0".equals(prior.get(0)[1]))
+            store.db.exec("UPDATE sync_map SET id=?,stamp='' WHERE id=?", Long.toString(child),prior.get(0)[0]);
+        else store.remove("task", child);
     }
 
     private static JSONObject body(String raw) throws JSONException {
@@ -46,10 +53,15 @@ final class SyncData {
         value.remove("id");
         value.remove("owner_id");
         value.remove("reminded_at");
+        value.remove("snoozed_until");
         return value;
     }
 
     static JSONArray changes(Store store) throws JSONException {
+        return records(store, false);
+    }
+
+    static JSONArray records(Store store, boolean all) throws JSONException {
         Store.Sql db = store.db;
         for (String[] row : db.query("SELECT id,kind FROM entries WHERE kind IN ('project','task','focus')" +
                 " AND id NOT IN (SELECT id FROM sync_map)"))
@@ -63,16 +75,18 @@ final class SyncData {
             JSONObject value = null;
             if (!r[4].isEmpty()) {
                 value = body(r[4]);
-                if (hash(value.toString()).equals(r[3])) continue;
+                if (!all && hash(value.toString()).equals(r[3])) continue;
                 String ref = r[0].equals("task") ? "project" : r[0].equals("focus") ? "task" : null;
                 if (ref != null) {
                     String uid = ids.get(String.valueOf(value.remove(ref + "_id")));
                     value.put(ref, uid == null ? JSONObject.NULL : uid);
                 }
             }
-            result.put(new JSONObject().put("kind", r[0]).put("uid", r[1])
-                .put("base", r[2].isEmpty() ? JSONObject.NULL : r[2])
-                .put("value", value == null ? JSONObject.NULL : value));
+            if (all && value == null) continue;
+            JSONObject row = new JSONObject().put("kind", r[0]).put("uid", r[1])
+                .put("value", value == null ? JSONObject.NULL : value);
+            if (!all) row.put("base", r[2].isEmpty() ? JSONObject.NULL : r[2]);
+            result.put(row);
         }
         return result;
     }
@@ -80,6 +94,11 @@ final class SyncData {
     // Called in a fresh transaction after network I/O. A new edit invalidates the download.
     static boolean apply(Store store, JSONArray sent, JSONArray records) throws JSONException {
         if (!changes(store).toString().equals(sent.toString())) return false;
+        write(store, sent, records, false);
+        return true;
+    }
+
+    static void write(Store store, JSONArray sent, JSONArray records, boolean restoring) throws JSONException {
         Map<String, String[]> previous = new HashMap<>();
         for (String[] r : store.db.query("SELECT m.kind,m.uid,m.id,m.revision,coalesce(e.body,'') " +
                 "FROM sync_map m LEFT JOIN entries e ON e.id=m.id"))
@@ -90,16 +109,30 @@ final class SyncData {
             JSONObject r = sent.getJSONObject(i);
             uploaded.add(r.getString("kind") + r.getString("uid"));
         }
+        if (!restoring) {
+            Map<String,String> remote = new HashMap<>();
+            for (int i=0; i<records.length(); i++) {
+                JSONObject row = records.getJSONObject(i);
+                remote.put(row.getString("kind")+row.getString("uid"), row.getString("revision"));
+            }
+            for (Map.Entry<String,String[]> e : previous.entrySet()) {
+                String[] old = e.getValue();
+                if (!old[4].isEmpty() && (!old[3].equals(remote.get(e.getKey())) || uploaded.contains(e.getKey()))) {
+                    Backup.save(store, "sync");
+                    break;
+                }
+            }
+        }
         for (String kind : KINDS) {
             for (int i = 0; i < records.length(); i++) {
                 JSONObject row = records.getJSONObject(i);
                 if (!kind.equals(row.getString("kind"))) continue;
-                String uid = row.getString("uid"), key = kind + uid, revision = row.getString("revision");
-                check(uid.matches("[0-9a-f]{32}") && revision.matches("[0-9a-f]{64}") &&
+                String uid = row.getString("uid"), key = kind + uid, revision = restoring ? "" : row.getString("revision");
+                check(uid.matches("[0-9a-f]{32}") && (restoring || revision.matches("[0-9a-f]{64}")) &&
                     !ids.containsKey(key), "同步记录无效");
                 String[] old = previous.remove(key);
                 boolean existing = old != null && !old[4].isEmpty();
-                if (existing && revision.equals(old[3]) && !uploaded.contains(key)) {
+                if (!restoring && existing && revision.equals(old[3]) && !uploaded.contains(key)) {
                     ids.put(key, Long.parseLong(old[2]));
                     continue;
                 }
@@ -109,9 +142,15 @@ final class SyncData {
                 else if (old != null) untrack(store, old[2]);
                 if (kind.equals("task")) {
                     value.put("owner_id", 1);
-                    if (existing) {
-                        Object reminded = new JSONObject(old[4]).opt("reminded_at");
-                        if (reminded != null) value.put("reminded_at", reminded);
+                    value.remove("reminded_at");
+                    value.remove("snoozed_until");
+                    if (existing && !restoring) {
+                        JSONObject prior = new JSONObject(old[4]);
+                        if (Reminders.key(prior).equals(Reminders.key(value))) {
+                            value.put("reminded_at", prior.opt("reminded_at"));
+                            if (value.isNull("deleted_at") && !"done".equals(value.optString("status")))
+                                value.put("snoozed_until", prior.opt("snoozed_until"));
+                        }
                     }
                 }
                 String ref = kind.equals("task") ? "project" : kind.equals("focus") ? "task" : null;
@@ -121,11 +160,16 @@ final class SyncData {
                     check(foreign == JSONObject.NULL || target != null, "关联记录不完整");
                     value.put(ref + "_id", target == null ? JSONObject.NULL : target);
                 }
+                if (restoring) Backup.validate(store, kind, value);
+                else if (kind.equals("task")) Tasks.validate(store, value);
                 long id = store.save(kind, value).getLong("id");
                 ids.put(key, id);
                 if (!existing) track(store, Long.toString(id), kind, uid);
-                store.db.exec("UPDATE sync_map SET revision=?, stamp=? WHERE id=?", revision,
+                // Restoring is a local edit. Never adopt a backup as the PC's acknowledged state.
+                if (!restoring) store.db.exec("UPDATE sync_map SET revision=?, stamp=? WHERE id=?", revision,
                     hash(body(value.toString()).toString()), Long.toString(id));
+                else if (!existing && old != null)
+                    store.db.exec("UPDATE sync_map SET revision=? WHERE id=?", old[3], Long.toString(id));
             }
         }
         check(ids.size() == records.length(), "同步数据不完整");
@@ -133,9 +177,8 @@ final class SyncData {
             long id = Long.parseLong(r[2]);
             if ("task".equals(r[0])) Inbox.forgetTask(store, id);
             store.remove(r[0], id);
-            untrack(store, r[2]);
+            if (!restoring) untrack(store, r[2]);
         }
-        return true;
     }
 
     private static void untrack(Store store, String id) {

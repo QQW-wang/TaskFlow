@@ -26,12 +26,27 @@ def test_desktop_upgrade(tmp_path):
         """
         )
     db.close()
+    migrate("0004_sync")
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE tasks SET sync_id=? WHERE id=8", ("b" * 32,))
+        db.execute(
+            "INSERT INTO sync_links(owner_id,workspace,version) VALUES(1,?,6)",
+            ("a" * 32,),
+        )
+    db.close()
+    migrate("0005_backups")
+    with sqlite3.connect(path) as db:
+        assert "schedule" not in [r[1] for r in db.execute("PRAGMA table_info(tasks)")]
+    db.close()
     migrate("head")
     with sqlite3.connect(path) as db:
+        assert db.execute("SELECT schedule FROM tasks WHERE id=8").fetchone() == (None,)
         assert db.execute(
             "SELECT t.title,t.status,p.name,f.minutes FROM tasks t "
             "JOIN projects p ON p.id=t.project_id JOIN focus_sessions f ON t.id=f.task_id"
         ).fetchall() == [("旧任务", "done", "样例", 25)]
         assert db.execute("SELECT mode FROM qq_links").fetchone() == ("review",)
-        assert not db.execute("SELECT * FROM sync_links").fetchall()
+        assert db.execute("SELECT version FROM sync_links").fetchone() == (6,)
+        assert db.execute("SELECT sync_id FROM tasks").fetchone() == ("b" * 32,)
+        assert not db.execute("SELECT * FROM backups").fetchall()
     db.close()

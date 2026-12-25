@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from app.api.deps import CurrentUser, DbSession
 from app.models import QQLink, Suggestion, Task, User
 from app.models.inbox import QQDevice
-from app.services.qq import extract, CHINA
+from app.services.qq import extract, split_drafts, CHINA
 
 router = APIRouter(prefix="/qq", tags=["QQ 智能收件箱"])
 devices = APIRouter(prefix="/qq", tags=["设备同步"])
@@ -43,6 +43,7 @@ class Decision(BaseModel):
     ] | None = None
     priority: Literal["low", "medium", "high"] | None = None
     due_date: AwareDatetime | None = None
+    repeat_rule: Literal["daily", "weekly"] | None = None
 
 
 def digest(value: str):
@@ -157,6 +158,7 @@ def make_task(row):
         if draft["due_date"]
         else None,
         tags=["QQ"],
+        repeat_rule=draft.get("repeat_rule"),
         description="来自 QQ · " + row.source,
     )
 
@@ -179,15 +181,16 @@ async def ingest(data, owner, db, smart):
         data.received_at.astimezone(CHINA).date().isoformat(),
     ]
     fingerprint = digest(json.dumps(identity, ensure_ascii=False))
-    row = Suggestion(
-        owner_id=owner,
-        source=data.source,
-        received_at=data.received_at.astimezone(timezone.utc),
-        fingerprint=fingerprint,
-        draft=draft,
-        state="automatic" if smart and draft["clear"] else "pending",
-    )
-    db.add(row)
+    for index, part in enumerate(split_drafts(data.text, data.received_at, draft)):
+        row = Suggestion(
+            owner_id=owner,
+            source=data.source,
+            received_at=data.received_at.astimezone(timezone.utc),
+            fingerprint=digest(f"{fingerprint}/{index}") if index else fingerprint,
+            draft=part,
+            state="automatic" if smart and part["clear"] else "pending",
+        )
+        db.add(row)
     try:
         await db.flush()
         if row.state == "automatic":
@@ -244,7 +247,7 @@ async def inbox(db: DbSession, user: CurrentUser):
             received_at=r.received_at.replace(tzinfo=timezone.utc)
             if not r.received_at.tzinfo
             else r.received_at,
-            **r.draft
+            **r.draft,
         )
         for r in rows
     ]
@@ -276,6 +279,8 @@ async def decide(item_id: int, data: Decision, db: DbSession, user: CurrentUser)
                 draft["planned_date"] = (
                     data.due_date.astimezone(CHINA).date().isoformat()
                 )
+        if "repeat_rule" in data.model_fields_set:
+            draft["repeat_rule"] = data.repeat_rule if draft["planned_date"] else None
         row.draft = draft
         await attach(db, row)
     await db.commit()

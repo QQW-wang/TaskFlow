@@ -24,6 +24,7 @@ final class Capture {
     final List<String> texts = new ArrayList<>();
     final List<Long> times = new ArrayList<>();
     boolean lines;
+    int createdTasks;
 
     Capture(String title, long posted) {
         this.title = clean(title);
@@ -63,7 +64,8 @@ final class Capture {
         long start = since == null ? 0 : since.optLong(source);
         reader.load(this);
         if (texts.isEmpty()) return "未收到可读取的正文";
-        int created = 0, pending = 0, duplicates = 0, old = 0;
+        int pending = 0, duplicates = 0, old = 0;
+        createdTasks = 0;
         for (int i = 0; i < texts.size(); i++) {
             long when = times.get(i);
             if (when < start) { old++; continue; }
@@ -72,11 +74,11 @@ final class Capture {
                 false, lines && i < texts.size() - 1);
             switch (result) {
                 case "pending": pending++; break;
-                case "automatic": created++; break;
+                case "automatic": createdTasks++; break;
                 case "duplicate": duplicates++; break;
             }
         }
-        if (created + pending > 0) return "已创建 " + created + " 项，待确认 " + pending + " 项";
+        if (createdTasks + pending > 0) return "已创建 " + createdTasks + " 项，待确认 " + pending + " 条消息";
         if (old == texts.size()) return "已跳过添加聊天之前的消息";
         if (duplicates > 0) return "已跳过重复消息";
         return "未匹配任务，或内容已过滤";

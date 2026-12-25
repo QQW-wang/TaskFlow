@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { Play, Pause, RotateCcw, Timer } from '@lucide/vue'
 import { api, day, pad, type Session, type Task } from './data'
+import { report } from './planner'
 const props = defineProps<{
   tasks: Task[]
   sessions: Session[]
@@ -23,6 +24,8 @@ const dates = computed(() => {
   })
 })
 const week = computed(() => dates.value.slice(-7))
+const period = ref(1)
+const summary = computed(() => report(props.tasks, props.sessions, props.now, period.value))
 const peak = computed(() => Math.max(1, ...week.value.map((x) => x.n)))
 const focus = computed(() =>
   props.sessions
@@ -112,21 +115,50 @@ watch(
       <h1>效率报告</h1>
       <div class="metrics">
         <article>
-          今日完成<strong>{{ week.at(-1)?.n }}</strong>
+          今日完成
+          <strong>{{ week.at(-1)?.n }}</strong>
         </article>
         <article>
-          近七天完成<strong>{{ week.reduce((a, b) => a + b.n, 0) }}</strong>
+          近七天完成
+          <strong>{{ week.reduce((a, b) => a + b.n, 0) }}</strong>
         </article>
         <article>
-          今日专注（分钟）<strong>{{ focus }}</strong>
+          今日专注（分钟）
+          <strong>{{ focus }}</strong>
         </article>
       </div>
+      <section class="box">
+        <header>
+          <h2>效率复盘</h2>
+          <div class="inline">
+            <button v-for="n in [1, 7]" :class="{ accent: period === n }" @click="period = n">
+              {{ n === 1 ? '今日' : '近七天' }}
+            </button>
+          </div>
+        </header>
+        <p>
+          新增 {{ summary.created }} 项，完成 {{ summary.done }} 项，专注 {{ summary.focus }} 分钟。
+        </p>
+        <p v-if="summary.dated">
+          有截止时间的 {{ summary.dated }} 项已完成任务中，{{ summary.onTime }} 项按时完成，{{
+            summary.dated - summary.onTime
+          }}
+          项延迟完成。
+        </p>
+        <p v-if="summary.overdue.length">
+          目前仍有 {{ summary.overdue.length }} 项逾期，建议先处理最早到期的「{{
+            summary.overdue[0].title
+          }}」。
+        </p>
+        <p v-else>目前没有逾期任务。</p>
+      </section>
       <section class="box">
         <h2>近七天完成趋势</h2>
         <div class="bars">
           <div v-for="d in week">
-            <b>{{ d.n }}</b><i :style="{ height: (d.n / peak) * 130 + 'px' }"></i
-            ><small>{{ d.date.slice(-5) }}</small>
+            <b>{{ d.n }}</b>
+            <i :style="{ height: (d.n / peak) * 130 + 'px' }"></i>
+            <small>{{ d.date.slice(-5) }}</small>
           </div>
         </div>
       </section>
@@ -150,7 +182,10 @@ watch(
       </section>
     </template>
     <section v-else class="box focus">
-      <h2><Timer /> 番茄专注</h2>
+      <h2>
+        <Timer />
+        番茄专注
+      </h2>
       <p>今天已专注 {{ focus }} 分钟</p>
       <select aria-label="关联任务" v-model="task" :disabled="!!end || saving">
         <option :value="null">自由专注</option>
@@ -182,10 +217,14 @@ watch(
       </div>
       <div class="inline">
         <button class="primary" :disabled="saving" @click="toggle">
-          <Pause v-if="end" /><Play v-else />{{
-            end ? '暂停' : seconds ? '开始专注' : '重试保存'
-          }}</button
-        ><button @click="reset" :disabled="saving"><RotateCcw />重置</button>
+          <Pause v-if="end" />
+          <Play v-else />
+          {{ end ? '暂停' : seconds ? '开始专注' : '重试保存' }}
+        </button>
+        <button @click="reset" :disabled="saving">
+          <RotateCcw />
+          重置
+        </button>
       </div>
     </section>
   </div>

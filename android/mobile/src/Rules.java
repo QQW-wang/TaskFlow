@@ -19,12 +19,14 @@ final class Rules {
     private static final Pattern REQUEST = Pattern.compile("请|记得|务必|必须|麻烦|截止");
     private static final Pattern HIGH = Pattern.compile("紧急|务必|尽快|重要|特急");
     private static final Pattern DATE = Pattern.compile(
-        "今天|明天|后天|今晚|明晚|(?:本|这|下)?(?:周|星期)[一二三四五六日天]|(?:(\\d{4})年)?(\\d{1,2})月(\\d{1,2})[日号]");
+        "今天|明天|后天|今晚|明晚|每天|(?:\\d{1,2}|[一二两三四五六七八九十])天(?:后|内)|(?:本|这|下|每)?(?:周|星期)[一二三四五六日天]|(?:(\\d{4})年)?(\\d{1,2})月(\\d{1,2})[日号]");
     private static final Pattern CLOCK = Pattern.compile(
         "(凌晨|上午|中午|下午|晚上|晚)?\\s*(\\d{1,2}|[零一二两三四五六七八九十]{1,3})(?:点(半|\\d{1,2}分?)?|[:：](\\d{2}))(?!\\d)");
 
     private static LocalDate date(Matcher date, LocalDate today) {
         String value = date.group();
+        if (value.endsWith("天后") || value.endsWith("天内"))
+            return today.plusDays(hour(value.substring(0, value.length()-2)));
         if (value.contains("月")) {
             int year = date.group(1) == null ? today.getYear() : Integer.parseInt(date.group(1));
             return LocalDate.of(year, Integer.parseInt(date.group(2)), Integer.parseInt(date.group(3)));
@@ -32,7 +34,7 @@ final class Rules {
         if (value.contains("周") || value.contains("星期")) {
             int weekday = "一二三四五六日".indexOf(value.replace('天', '日').charAt(value.length()-1)) + 1;
             int shift = weekday - today.getDayOfWeek().getValue();
-            if (value.startsWith("下") || (shift < 0 && (value.startsWith("周") || value.startsWith("星期"))))
+            if (value.startsWith("下") || (shift < 0 && (value.startsWith("周") || value.startsWith("星期") || value.startsWith("每"))))
                 shift += 7;
             return today.plusDays(shift);
         }
@@ -63,6 +65,10 @@ final class Rules {
             if (h < 12) h += 12;
         } else if ("凌晨".equals(part) && h == 12) h = 0;
         OffsetDateTime due = day.atTime(h, minute).atOffset(CHINA);
+        if (dated && !due.isAfter(now) && (text.contains("每天") || text.contains("每周") || text.contains("每星期"))) {
+            due = due.plusDays(text.contains("每天") ? 1 : 7);
+            day = due.toLocalDate();
+        }
         draft.put("planned_date", day.toString()).put("due_date", due.toInstant().toString());
         return dated && due.isAfter(now) && (part != null || evening || times.group(4) != null || h > 12);
     }
@@ -97,7 +103,12 @@ final class Rules {
         }
         String title = text;
         boolean uncertain = text.length() > 180 || UNCERTAIN.matcher(text).find();
+        if (text.contains("每天") || text.contains("每周") || text.contains("每星期") ||
+                text.contains("天内") || text.contains("天后")) clear = false;
         if (!uncertain && !draft.isNull("planned_date")) {
+            if (text.contains("每天")) draft.put("repeat_rule", "daily");
+            else if (Pattern.compile("每(?:周|星期)[一二三四五六日天]").matcher(text).find())
+                draft.put("repeat_rule", "weekly");
             title = DATE.matcher(title).replaceAll("");
             if (!draft.isNull("due_date")) title = CLOCK.matcher(title).replaceAll("");
             title = title.replaceFirst("^(?:请大家|请你|请|麻烦你|记得|务必|在|之前|以前|前|于|[，,：:\\s])+", "");

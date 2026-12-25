@@ -80,6 +80,7 @@ class Task(SharedRow, Base):
     repeat_rule: Mapped[str | None] = mapped_column(String(10))
     next_created: Mapped[bool] = mapped_column(default=False, server_default=false())
     reminder_minutes: Mapped[int | None]
+    schedule: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     sort_order: Mapped[float] = mapped_column(default=0, server_default="0")
 
     owner: Mapped[User] = relationship(back_populates="tasks")

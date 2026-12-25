@@ -14,21 +14,44 @@ import org.json.*;
 
 public final class Home extends Activity {
     private WebView web;
+    private volatile String shortcut = "";
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        shortcut = intent.getAction();
+    }
+    private final BackupFiles files = new BackupFiles(this);
+
+    @Override protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code, result, data);
+        files.complete(web, code, result, data);
+    }
 
     // Accessible only to the single packaged document. No arbitrary SQL, files, URLs or intents.
     public final class Bridge {
+        @JavascriptInterface public String takeShortcut() {
+            String action = shortcut;
+            shortcut = "";
+            return action == null ? "" : action;
+        }
         @JavascriptInterface public String request(String path, String method, String json) {
             try {
                 JSONObject data = new JSONObject(json);
                 Object result;
                 synchronized (WorkspaceSync.class) {
+                    boolean restoring = path.equals("/backups/restore") && method.equals("POST");
+                    if (restoring) WorkspaceSync.beforeRestore();
                     if (data.has("_revision")) {
                         WorkspaceSync.checkVersion(Home.this, data.getLong("_revision"));
                         data.remove("_revision");
                     }
                     result = Database.open(Home.this).transaction(store -> store.request(path, method, data));
+                    if (restoring) {
+                        WorkspaceSync.restored(Home.this);
+                        Alarm.refresh(Home.this);
+                    }
                 }
-                if (path.startsWith("/tasks") && !"GET".equals(method)) Alarm.refresh(Home.this);
+                if ((path.startsWith("/tasks") || path.startsWith("/qq/")) && !"GET".equals(method)) Alarm.refresh(Home.this);
                 return new JSONObject().put("data", result).toString();
             } catch (IllegalArgumentException e) {
                 return "{\"error\":" + JSONObject.quote(e.getMessage()) + "}";
@@ -58,7 +81,13 @@ public final class Home extends Activity {
 
         @JavascriptInterface public String listenerStatus() { return Listener.status(Home.this); }
 
+        @JavascriptInterface public void retryListener() { Listener.retry(Home.this); }
+
         @JavascriptInterface public String syncStatus() { return WorkspaceSync.status(Home.this); }
+
+        @JavascriptInterface public void backupFile(String kind, String content) {
+            runOnUiThread(() -> files.open(web, kind, content));
+        }
 
         @JavascriptInterface public void syncCommand(String action, String input) {
             WorkspaceSync.command(Home.this, action, input);
@@ -100,6 +129,7 @@ public final class Home extends Activity {
     @Override @SuppressLint("SetJavaScriptEnabled")
     public void onCreate(Bundle state) {
         super.onCreate(state);
+        shortcut = getIntent().getAction();
         FrameLayout root = new FrameLayout(this);
         web = new WebView(this);
         root.addView(web);

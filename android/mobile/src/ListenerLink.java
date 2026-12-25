@@ -19,6 +19,9 @@ final class ListenerLink {
     synchronized String stage() { return stage; }
     synchronized int attempts() { return attempts; }
     synchronized boolean repairing() { return repair; }
+    synchronized boolean canRetry() {
+        return !repair && (phase.equals("timeout") || phase.equals("failed"));
+    }
 
     synchronized void created(Object service) {
         owner = service;

@@ -170,8 +170,17 @@ async def test_atomic_conflict_and_stale_decision(client, lan):
 async def test_mobile_roundtrip(phone, client, lan):
     user = await register_and_login(client)
     key = await pair(client, lan, user)
+    assert await send(lan, key, capabilities=True) == {"schedule": True}
+    schedule = dict(start="09:00", minutes=40, alerts=[0, -15])
     pc = await create_task(
-        client, user, title="电脑", planned_date="2027-03-31", repeat_rule="monthly"
+        client,
+        user,
+        title="电脑",
+        planned_date="2027-03-31",
+        repeat_rule="monthly",
+        due_date="2027-03-31T04:00:00Z",
+        reminder_minutes=10,
+        schedule=schedule,
     )
     pc_path = API + "/tasks/" + str(pc["id"])
     project = phone("/projects", "POST", name="示例", color="#abcdef")
@@ -203,6 +212,11 @@ async def test_mobile_roundtrip(phone, client, lan):
     assert phone("/focus")[0]["task_id"] == mobile["id"]
     assert phone("/qq/settings")["sources"] == ["测试组"]
     local_pc = "/tasks/" + str(next(t for t in tasks if t["title"] == "电脑")["id"])
+    assert next(t for t in tasks if t["title"] == "电脑")["schedule"] == schedule
+    schedule["minutes"] = 50
+    phone(local_pc, "PATCH", schedule=schedule)
+    await roundtrip()
+    assert (await client.get(pc_path, headers=user)).json()["schedule"] == schedule
     phone(local_pc, "DELETE")
     await roundtrip()
     assert (await client.get(pc_path, headers=user)).status_code == 404

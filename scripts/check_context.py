@@ -17,7 +17,7 @@ RECORDS = (
 def main() -> int:
     errors = []
     docs = {}
-    for name in (*RECORDS, "README.md", "docs/android.md", "docs/sync.md", "docs/qq.md"):
+    for name in (*RECORDS, "README.md", "docs/android.md", "docs/sync.md", "docs/qq.md", "docs/backup.md", "docs/planning.md"):
         path = ROOT / name
         if path.is_file():
             docs[path] = path.read_text(encoding="utf-8")

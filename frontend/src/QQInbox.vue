@@ -23,6 +23,9 @@ type Settings = {
   devices: Partial<Record<Kind, { expires: number; seen: number | null }>>
 }
 type Item = {
+  clear?: boolean
+  split?: boolean
+  repeat_rule?: string | null
   id: number
   title: string
   source: string
@@ -157,7 +160,20 @@ function link(kind: Kind, remove = false) {
     settings.value = await api<Settings>('/qq/settings')
   })
 }
+const repeat = ref<string | null>(null)
+function change(row: Item) {
+  return /取消|延期|改到|改为|推迟|改期|作废|撤回/.test(row.title)
+}
+function related(row: Item) {
+  return props.tasks
+    .filter(
+      (t) =>
+        !t.deleted_at && t.status !== 'done' && t.title.length >= 2 && row.title.includes(t.title),
+    )
+    .slice(0, 3)
+}
 function start(row: Item) {
+  repeat.value = row.repeat_rule ?? null
   editing.value = row
   title.value = row.title
   priority.value = row.priority
@@ -170,6 +186,7 @@ function decide(row: Item, accept: boolean) {
           action: 'accept',
           title: title.value.trim(),
           priority: priority.value,
+          repeat_rule: repeat.value,
           due_date: due.value ? new Date(due.value).toISOString() : null,
         }
       : { action: 'ignore' }
@@ -235,6 +252,11 @@ onUnmounted(() => {
   clearInterval(timer)
 })
 watch(() => props.version, load)
+defineExpose({
+  settingsTab: () => {
+    tab.value = '连接设置'
+  },
+})
 watch(tab, () => {
   code.value = ''
   error.value = ''
@@ -439,7 +461,31 @@ watch(tab, () => {
                 : '待确认'
           }}
         </small>
+        <p v-if="row.state === 'pending'">
+          {{ row.split ? '已拆分 · ' : '' }}{{ row.clear ? '时间和请求明确' : '请核对内容与时间'
+          }}{{
+            row.repeat_rule === 'daily'
+              ? ' · 每天重复'
+              : row.repeat_rule === 'weekly'
+                ? ' · 每周重复'
+                : ''
+          }}
+        </p>
+        <div v-if="row.state === 'pending' && change(row)">
+          <p class="danger">可能涉及变更，原任务未修改。确认加入会新建任务。</p>
+          <button v-for="t in related(row)" @click="emit('edit', t)">
+            核对原任务 · {{ t.title }}
+          </button>
+        </div>
         <form v-if="editing?.id === row.id" @submit.prevent="decide(row, true)">
+          <label v-if="row.planned_date || due">
+            重复
+            <select v-model="repeat">
+              <option :value="null">不重复</option>
+              <option value="daily">每天</option>
+              <option value="weekly">每周</option>
+            </select>
+          </label>
           <label>
             任务标题
             <input required maxlength="200" v-model="title" />

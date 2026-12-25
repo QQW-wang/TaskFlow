@@ -21,12 +21,14 @@ export type SyncState = {
   auto?: boolean
   conflicts?: Conflict[]
   error?: string
+  retryable?: boolean
 }
 export function useWorkspaceSync(reload: () => Promise<void>, warn: (text: string) => void) {
   const state = ref<SyncState>()
   let timer: number,
     next = 0,
-    sequence = 0
+    sequence = 0,
+    failures = 0
   function command(action: string, value = '') {
     if (state.value?.busy) return
     next = Date.now() + 30000
@@ -45,11 +47,21 @@ export function useWorkspaceSync(reload: () => Promise<void>, warn: (text: strin
       await reload()
     }
     if (!mobile) return
+    if (!info.busy && before?.busy) {
+      failures = info.retryable ? Math.min(failures + 1, 6) : 0
+      if (failures) next = Date.now() + Math.min(300000, 15000 * 2 ** (failures - 1))
+    }
     if (info.conflicts?.length && !before?.conflicts?.length)
       warn('有同步冲突，请在「跨端同步」中选择保留的版本')
     clearTimeout(timer)
     if (info.busy) timer = window.setTimeout(() => refresh(), 500)
-    else if (automatic && info.auto && !info.conflicts?.length && Date.now() >= next)
+    else if (
+      automatic &&
+      info.auto &&
+      (!info.error || info.retryable) &&
+      !info.conflicts?.length &&
+      Date.now() >= next
+    )
       command('run', '{}')
   }
   onUnmounted(() => clearTimeout(timer))

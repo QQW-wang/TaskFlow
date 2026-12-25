@@ -143,6 +143,9 @@ async def exchange(request: Request, db: DbSession, key: Key):
         payload = Exchange.model_validate_json(body)
     except ValidationError:
         raise HTTPException(422, "同步数据格式错误") from None
+    if payload.capabilities:
+        await db.commit()
+        return {"schedule": True}
     result = await exchange_workspace(db, link, payload)
     # Reject oversized snapshots before committing any incoming writes.
     reply = JSONResponse(result, headers={"Cache-Control": "no-store"})

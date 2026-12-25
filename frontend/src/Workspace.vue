@@ -173,36 +173,42 @@ const displayDate = (iso: string) =>
     <div class="banner">
       <Scenery />
       <div>
-        <small>{{
-          new Date(now).toLocaleDateString('zh-CN', {
-            month: 'long',
-            day: 'numeric',
-            weekday: 'long',
-          })
-        }}</small>
+        <small>
+          {{
+            new Date(now).toLocaleDateString('zh-CN', {
+              month: 'long',
+              day: 'numeric',
+              weekday: 'long',
+            })
+          }}
+        </small>
         <h1>{{ title }}</h1>
         <div class="inline" v-if="!trash">
-          <span>已完成 {{ done }} / {{ tasks.length }} 项</span
-          ><progress :max="tasks.length || 1" :value="done" />
+          <span>已完成 {{ done }} / {{ tasks.length }} 项</span>
+          <progress :max="tasks.length || 1" :value="done" />
         </div>
         <small v-else>共 {{ tasks.length }} 项 · 可随时恢复</small>
       </div>
     </div>
+    <slot />
     <div class="bar">
       <div v-if="!trash" class="modes">
         <button v-for="(m, i) in modes" :aria-pressed="mode === i" @click="mode = i">
-          <component :is="m.icon" />{{ m.name }}
+          <component :is="m.icon" />
+          {{ m.name }}
         </button>
       </div>
-      <label class="field"
-        ><Search /><input id="search" type="search" v-model="search" placeholder="搜索任务  /"
-      /></label>
+      <label class="field">
+        <Search />
+        <input id="search" type="search" v-model="search" placeholder="搜索任务  /" />
+      </label>
       <button
         @click="filter = !filter"
         :class="{ accent: filter || priority || tag || status }"
         aria-label="筛选"
       >
-        <Filter /><span class="desktop">筛选</span>
+        <Filter />
+        <span class="desktop">筛选</span>
       </button>
     </div>
     <div v-if="filter" class="filters">
@@ -221,20 +227,23 @@ const displayDate = (iso: string) =>
       <button @click="priority = status = tag = search = ''">清空</button>
     </div>
     <form class="field quick" v-if="!trash && view !== '已完成'" @submit.prevent="add">
-      <Plus /><input
+      <Plus />
+      <input
         maxlength="200"
         v-model="quick"
         placeholder="添加任务，试试「明天下午3点读书 #学习 !高」"
-      /><button :disabled="!quick.trim() || busy">
-        {{ draft.title !== quick.trim() ? '确认识别' : '添加' }}<ArrowRight />
+      />
+      <button :disabled="!quick.trim() || busy">
+        {{ draft.title !== quick.trim() ? '确认识别' : '添加' }}
+        <ArrowRight />
       </button>
     </form>
     <template v-if="mode === 2">
       <header>
         <h2>{{ first.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long' }) }}</h2>
-        <button aria-label="上月" @click="month--"><ChevronLeft /></button
-        ><button @click="month = new Date(now).getMonth()">本月</button
-        ><button aria-label="下月" @click="month++"><ChevronRight /></button>
+        <button aria-label="上月" @click="month--"><ChevronLeft /></button>
+        <button @click="month = new Date(now).getMonth()">本月</button>
+        <button aria-label="下月" @click="month++"><ChevronRight /></button>
       </header>
       <p>显示当前清单的计划日和截止日</p>
       <div class="calendar">
@@ -286,7 +295,8 @@ const displayDate = (iso: string) =>
         清除筛选
       </button>
       <button v-else-if="!trash && view !== '已完成' && !loading" @click="emit('edit', {})">
-        <Plus />创建任务
+        <Plus />
+        创建任务
       </button>
     </div>
     <div v-else :class="{ board: mode === 1 }">
@@ -298,7 +308,8 @@ const displayDate = (iso: string) =>
         @drop.prevent="drop(g.state, g.items)"
       >
         <h3 :class="{ danger: g.name === '已逾期' }">
-          {{ g.name }} <small>{{ g.items.length }}</small>
+          {{ g.name }}
+          <small>{{ g.items.length }}</small>
         </h3>
         <article
           class="task"
@@ -323,29 +334,35 @@ const displayDate = (iso: string) =>
             <strong :class="{ strike: t.status === 'done' }">{{ t.title }}</strong>
             <span class="meta">
               <span v-if="t.status === 'in_progress' && !mode" class="accent">进行中</span>
-              <span v-if="t.project_id">{{
-                projects.find((p) => p.id === t.project_id)?.name
-              }}</span>
+              <span v-if="t.project_id">
+                {{ projects.find((p) => p.id === t.project_id)?.name }}
+              </span>
               <span v-for="n in t.tags">#{{ n }}</span>
-              <span v-if="t.subtasks.length"
-                ><ListChecks />{{ t.subtasks.filter((s) => s.done).length }}/{{
-                  t.subtasks.length
-                }}</span
-              >
+              <span v-if="t.subtasks.length">
+                <ListChecks />
+                {{ t.subtasks.filter((s) => s.done).length }}/{{ t.subtasks.length }}
+              </span>
               <Repeat v-if="t.repeat_rule" />
-              <span v-if="t.planned_date && t.planned_date !== today"
-                >计划 {{ t.planned_date.slice(5) }}</span
-              >
-              <span :class="{ danger: late(t) }" v-if="t.due_date"
-                >{{ displayDate(t.due_date) }} 截止</span
-              >
+              <span v-if="t.schedule?.start" class="accent">
+                {{ t.schedule.start }} 开始 · {{ t.schedule.minutes }} 分钟
+              </span>
+              <span v-if="t.planned_date && t.planned_date !== today">
+                计划 {{ t.planned_date.slice(5) }}
+              </span>
+              <span :class="{ danger: late(t) }" v-if="t.due_date">
+                {{ displayDate(t.due_date) }} 截止
+              </span>
             </span>
           </button>
-          <template v-if="trash"
-            ><button class="accent" @click="emit('restore', t.id)"><RotateCcw />恢复</button
-            ><button class="danger" aria-label="彻底删除" @click="emit('purge', t.id)">
-              <Trash2 /></button
-          ></template>
+          <template v-if="trash">
+            <button class="accent" @click="emit('restore', t.id)">
+              <RotateCcw />
+              恢复
+            </button>
+            <button class="danger" aria-label="彻底删除" @click="emit('purge', t.id)">
+              <Trash2 />
+            </button>
+          </template>
           <div v-else class="actions">
             <Flag :class="t.priority" :aria-label="levels[t.priority] + '优先级'" />
             <button

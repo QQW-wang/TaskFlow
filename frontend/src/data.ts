@@ -22,6 +22,7 @@ export type Task = {
   deleted_at: string | null
   created_at: string
   reminder_minutes: number | null
+  schedule?: { start: string | null; minutes: number; alerts: number[] } | null
   repeat_rule: string | null
   sort_order: number
 }
@@ -30,15 +31,19 @@ declare global {
     TaskFlowMobile: {
       request(path: string, method: string, data: string): string
       remindersEnabled(): boolean
+      takeShortcut?(): string
       manageReminders(): void
       listenerStatus(): string
       syncStatus(): string
+      backupFile(kind: string, content: string): void
+      retryListener(): void
       syncCommand(action: string, input: string): void
       repairListener(): string
       openAppSettings(): void
       openAccessSettings(): void
     }
     taskFlowBack?: () => boolean
+    taskFlowFile?: (error: string, value: string) => void
   }
 }
 // Enabled only by the APK build. Normal browsers always use the authenticated backend.
@@ -67,7 +72,9 @@ export async function api<T = void>(
   data?: unknown,
   expected = version,
 ): Promise<T> {
-  const write = method !== 'GET' && /^\/(tasks|projects|focus)(\/|$)/.test(path)
+  const write =
+    method !== 'GET' &&
+    (/^\/(tasks|projects|focus)(\/|$)/.test(path) || path === '/backups/restore')
   if (mobile) {
     if (write) data = Object.assign({}, data, { _revision: expected })
     const result = JSON.parse(

@@ -1,0 +1,73 @@
+package local.taskflow.mobile;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.net.Uri;
+import android.webkit.WebView;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.*;
+import org.json.JSONObject;
+
+/** Only user-selected documents. No file paths or storage permission exposed to the page. */
+final class BackupFiles {
+    private static final int OPEN=501, SAVE=502, LIMIT=18*1024*1024;
+    private static final Executor worker=Executors.newSingleThreadExecutor();
+    private final Activity home;
+    private String pending;
+
+    BackupFiles(Activity home) { this.home=home; }
+
+    void open(WebView web, String kind, String data) {
+        boolean read="read".equals(kind);
+        Intent pick=new Intent(read ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_CREATE_DOCUMENT);
+        pick.addCategory(Intent.CATEGORY_OPENABLE);
+        boolean csv="csv".equals(kind);
+        pick.setType(read ? "*/*" : csv ? "text/csv" : "application/octet-stream");
+        if (!read) pick.putExtra(Intent.EXTRA_TITLE,"TaskFlow-"+System.currentTimeMillis()+(csv?".csv":".tfbackup"));
+        pending=data;
+        try { home.startActivityForResult(pick,read?OPEN:SAVE); }
+        catch (RuntimeException e) { pending=null; finish(web,"无法打开系统文件选择器",""); }
+    }
+
+    void complete(WebView web, int code, int result, Intent data) {
+        if (code!=OPEN && code!=SAVE) return;
+        String text=pending;
+        pending=null;
+        Uri uri=data==null?null:data.getData();
+        if (result!=Activity.RESULT_OK || text==null || uri==null || !"content".equals(uri.getScheme())) {
+            finish(web,"已取消文件操作","");
+            return;
+        }
+        worker.execute(() -> {
+            try {
+                if (code==OPEN) {
+                    try (InputStream in=home.getContentResolver().openInputStream(uri);
+                         ByteArrayOutputStream out=new ByteArrayOutputStream()) {
+                        byte[] buffer=new byte[8192];
+                        int n;
+                        while ((n=in.read(buffer))!=-1) {
+                            if (out.size()+n>LIMIT) throw new IOException();
+                            out.write(buffer,0,n);
+                        }
+                        String value=out.toString("UTF-8");
+                        if (!value.startsWith("TFB1.")) throw new IOException();
+                        finish(web,"",value);
+                    }
+                } else {
+                    try (OutputStream out=home.getContentResolver().openOutputStream(uri,"wt")) {
+                        out.write(text.getBytes(StandardCharsets.UTF_8));
+                    }
+                    finish(web,"","");
+                }
+            } catch (Exception e) { finish(web,"文件操作失败，请检查备份格式、大小和存储权限",""); }
+        });
+    }
+
+    private void finish(WebView web,String error,String value) {
+        String js="window.taskFlowFile?.("+JSONObject.quote(error)+","+JSONObject.quote(value)+")";
+        home.runOnUiThread(() -> {
+            if (!home.isDestroyed()) web.evaluateJavascript(js,null);
+        });
+    }
+}

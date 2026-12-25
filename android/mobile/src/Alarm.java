@@ -2,6 +2,7 @@ package local.taskflow.mobile;
 
 import android.app.*;
 import android.content.*;
+import org.json.*;
 import java.util.concurrent.*;
 
 public final class Alarm extends BroadcastReceiver {
@@ -23,12 +24,27 @@ public final class Alarm extends BroadcastReceiver {
     @Override public void onReceive(Context context, Intent intent) {
         PendingResult pending = goAsync();
         worker.execute(() -> {
-            try { schedule(context.getApplicationContext()); }
+            Context app = context.getApplicationContext();
+            try {
+                if (intent.hasExtra("id")) {
+                    boolean complete = "done".equals(intent.getAction());
+                    synchronized (WorkspaceSync.class) {
+                        boolean changed = Database.open(app).transaction(store -> Reminders.action(store,
+                            intent.getLongExtra("id", -1), intent.getLongExtra("stamp", -1), complete,
+                            System.currentTimeMillis()));
+                        if (changed && complete) WorkspaceSync.taskChanged(app);
+                    }
+                }
+            } catch (Exception ignored) {
+                // An old notification can outlive the task.
+            }
+            try { schedule(app); }
             finally { pending.finish(); }
         });
     }
 
     private static void schedule(Context context) {
+        TodayWidget.refresh(context);
         AlarmManager alarms = context.getSystemService(AlarmManager.class);
         PendingIntent wake = PendingIntent.getBroadcast(context, 0, new Intent(context, Alarm.class),
             PendingIntent.FLAG_IMMUTABLE);
@@ -39,7 +55,7 @@ public final class Alarm extends BroadcastReceiver {
             }
             Reminders plan = Database.open(context).transaction(store -> {
                 Reminders due = Reminders.collect(store, System.currentTimeMillis());
-                if (due.count > 0) notifyDue(context, due);
+                notifyDue(context, due);
                 return due;
             });
             if (plan.next == Long.MAX_VALUE) alarms.cancel(wake);
@@ -49,19 +65,34 @@ public final class Alarm extends BroadcastReceiver {
         }
     }
 
-    private static void notifyDue(Context context, Reminders due) {
+    private static PendingIntent action(Context c, String action, long id, long stamp) {
+        Intent intent = new Intent(c, Alarm.class).setAction(action)
+            .setData(android.net.Uri.parse("taskflow://alarm/" + id + "/" + stamp))
+            .putExtra("id", id).putExtra("stamp", stamp);
+        return PendingIntent.getBroadcast(c, 0, intent, PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private static void notifyDue(Context context, Reminders due) throws JSONException {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
+        for (android.service.notification.StatusBarNotification n : manager.getActiveNotifications()) {
+            if (CHANNEL.equals(n.getNotification().getChannelId()) && !due.active.contains(n.getTag()))
+                manager.cancel(n.getTag(), n.getId());
+        }
+        if (due.count == 0) return;
         manager.createNotificationChannel(new NotificationChannel(CHANNEL, "任务提醒",
             NotificationManager.IMPORTANCE_DEFAULT));
-        Intent activity = new Intent(context, Home.class).addFlags(
-            Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        PendingIntent open = PendingIntent.getActivity(context, 0, activity, PendingIntent.FLAG_IMMUTABLE);
-        Notification note = new Notification.Builder(context, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_popup_reminder)
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setContentTitle("TaskFlow · 任务提醒")
-            .setContentText(due.count == 1 ? due.firstTitle : due.firstTitle + " 等 " + due.count + " 项任务")
-            .setContentIntent(open).setAutoCancel(true).build();
-        manager.notify(1, note);
+        for (JSONObject task : due.deliveries) {
+            long id = task.getLong("id"), stamp = task.getLong("reminded_at");
+            Notification note = new Notification.Builder(context, CHANNEL)
+                .setSmallIcon(android.R.drawable.ic_popup_reminder)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setContentTitle(stamp > java.time.Instant.parse(task.getString("due_date")).toEpochMilli()
+                    ? "TaskFlow · 逾期提醒" : "TaskFlow · 任务提醒")
+                .setContentText(task.getString("title"))
+                .addAction(new Notification.Action.Builder(null, "完成", action(context,"done",id,stamp)).build())
+                .addAction(new Notification.Action.Builder(null, "10 分钟后", action(context,"later",id,stamp)).build())
+                .setContentIntent(TodayWidget.open(context,"task/" + id)).setAutoCancel(true).build();
+            manager.notify(id + "/" + stamp, 1, note);
+        }
     }
 }

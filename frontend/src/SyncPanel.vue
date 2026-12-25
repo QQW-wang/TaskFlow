@@ -69,6 +69,7 @@ const fields: Record<string, string> = {
   deleted_at: '移到回收站',
   due_date: '截止',
   planned_date: '计划',
+  schedule: '日程',
   completed_at: '完成',
   created_at: '创建',
   sort_order: '排序',
@@ -95,6 +96,19 @@ function detail(c: Conflict, side: 'phone' | 'pc') {
     .map((k) => {
       const x = v[k]
       let text = x == null ? '无' : String(x)
+      if (k === 'schedule' && x) {
+        const s = x as { start: string | null; minutes: number; alerts: number[] }
+        text =
+          (s.start ?? '未定时') +
+          ' · ' +
+          s.minutes +
+          ' 分钟' +
+          s.alerts
+            .map((n) =>
+              n < 0 ? ' · 逾期 15 分钟' : n === 0 ? ' · 到期时提醒' : ' · 提前 ' + n + ' 分钟',
+            )
+            .join('')
+      }
       if (x && (k.endsWith('_at') || k === 'due_date')) text = new Date(String(x)).toLocaleString()
       if (k === 'status' || k === 'previous_status') text = states[x as keyof typeof states]
       if (k === 'priority') text = levels[x as keyof typeof levels]

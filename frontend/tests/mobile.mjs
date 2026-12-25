@@ -34,6 +34,7 @@ execFileSync(jdk('javac'), [
     'Capture',
     'ListenerLink',
     'SyncData',
+    'Backup',
     'SyncPeer',
   ].map((name) => 'android/mobile/src/' + name + '.java'),
   'android/mobile/test/Driver.java',
@@ -42,7 +43,7 @@ execFileSync(jdk('javac'), [
 execFileSync(jdk('java'), ['-ea', '-cp', tmp, 'local.taskflow.mobile.ListenerLinkTest'], {
   stdio: 'inherit',
 })
-execFileSync(jdk('jar'), ['xf', resolve('dist/TaskFlow-Mobile-2.4.apk'), 'assets/mobile.html'], {
+execFileSync(jdk('jar'), ['xf', resolve('dist/TaskFlow-Mobile-2.6.apk'), 'assets/mobile.html'], {
   cwd: tmp,
 })
 const html = readFileSync(join(tmp, 'assets/mobile.html'), 'utf8')
@@ -90,6 +91,9 @@ async function logic() {
   const parse = (text) => api('parse', 'POST', { text, received: '2026-12-31T10:31:00Z' })
   assert.equal((await parse('请大家明天下午三点半前提交实验报告')).due_date, '2027-01-01T07:30:00Z')
   assert.equal((await parse('请下周一上午10:20开会')).planned_date, '2027-01-04')
+  assert.equal((await parse('请每周一上午10:20开会')).repeat_rule, 'weekly')
+  assert.equal((await parse('请每天上午九点打卡')).planned_date, '2027-01-01')
+  assert.equal((await parse('请两天后提交材料')).planned_date, '2027-01-02')
   for (const text of [
     '请取消明天下午3点的会议',
     '请明天三点提交报告',
@@ -125,6 +129,15 @@ async function logic() {
   assert.equal(prev.previous_status, 'in_progress')
   assert.equal(prev.subtasks[0].done, true)
   assert((await request(task, 'PATCH', { title: '  ' })).error)
+  for (let i = 0; i < 9; i++) await api('/backups/save', 'POST')
+  const saved = await api('/backups')
+  assert.equal(saved.filter((p) => p.reason === 'manual').length, 7)
+  db.prepare("UPDATE backup_parts SET body='bad' WHERE backup=?").run(saved[0].id)
+  assert((await request('/backups/' + saved[0].id)).error)
+  await api('/backups/save?daily=true', 'POST')
+  db.exec("UPDATE backups SET created=1 WHERE reason='daily'")
+  await api('/backups/save?daily=true', 'POST')
+  assert.equal((await api('/backups')).filter((p) => p.reason === 'daily').length, 1)
   await api(task, 'DELETE')
   await api('/projects/' + project.id, 'DELETE')
   await api(task + '/restore', 'POST')
@@ -155,6 +168,11 @@ async function logic() {
   assert.equal(await event(auto), 'duplicate')
   assert.equal((await api('/tasks'))[0].title, '填写报名表')
   assert.equal((await api('/qq/summary')).automatic[0], 1)
+  const multi = '请明天14:00提交海报；请后天15:00参加会议'
+  assert.equal(await event(multi), 'pending')
+  assert.equal(await event(multi), 'duplicate')
+  assert.equal((await api('/qq/inbox')).filter((r) => r.split).length, 2)
+  assert.equal(await event(multi + '；验证码'), 'filtered')
   await api('/qq/settings', 'PUT', { sources: [], mode: 'smart' })
   assert.equal(await event('请明晚八点提交文件'), 'filtered')
   const deadline = '2028-01-09T16:00:00Z'
@@ -175,19 +193,52 @@ async function logic() {
   assert.equal((await alarms(trigger)).next, Date.parse(deadline))
   await api('/tasks/' + alarm.id, 'DELETE')
   assert.equal((await alarms(Date.parse(deadline))).count, 0)
+  const r = await api('/tasks', 'POST', {
+    title: '多次提醒',
+    due_date: deadline,
+    reminder_minutes: 30,
+    repeat_rule: 'daily',
+    schedule: { start: null, minutes: 25, alerts: [10, 0, -15] },
+  })
+  const stamp = trigger - 1200000
+  const action = (stamp, complete) =>
+    api('notification', 'POST', { id: r.id, stamp, now: stamp, complete })
+  assert.deepEqual(await alarms(stamp), { next: trigger, count: 1 })
+  assert.equal(await action(stamp, false), true)
+  assert.equal(await action(stamp, true), false)
+  assert.deepEqual(await alarms(stamp + 1), { next: stamp + 600000, count: 0 })
+  assert.equal((await alarms(stamp + 600000)).count, 1)
+  assert.equal((await alarms(trigger + 600000)).count, 1)
+  assert.equal((await alarms(trigger + 600001)).count, 0)
+  assert.equal((await alarms(trigger + 1500000)).count, 1)
+  assert.equal(await action(stamp, true), false)
+  assert.equal(await action(trigger + 1500000, true), true)
+  assert.equal(await action(trigger + 1500000, true), false)
+  const upcoming = (await api('/tasks')).filter(
+    (t) => t.title === '多次提醒' && t.status === 'todo',
+  )
+  assert.equal(upcoming.length, 1)
+  assert.deepEqual(upcoming[0].schedule, r.schedule)
+  assert(!JSON.stringify(await api('/backups/current')).includes('reminded_at'))
   console.log('Mobile Java + SQLite OK')
 }
 async function captureTests() {
   // Upgrade existing v1 and v2 databases without rewriting local entries.
   const before = db.prepare('SELECT * FROM entries ORDER BY id').all()
   assert(before.length > 0)
-  db.exec('DROP TABLE qq_seen; DROP TABLE sync_map')
+  db.exec('DROP TABLE qq_seen; DROP TABLE sync_map; DROP TABLE backup_parts; DROP TABLE backups')
   await api('upgrade')
   assert.deepEqual(db.prepare('SELECT * FROM entries ORDER BY id').all(), before)
   db.exec("INSERT INTO qq_seen(digest, last_ms) VALUES ('synthetic', 100)")
-  db.exec('DROP TABLE sync_map')
+  db.exec('DROP TABLE sync_map; DROP TABLE backup_parts; DROP TABLE backups')
   await api('upgrade', 'POST', { from: 2 })
   assert.equal(db.prepare('SELECT last_ms FROM qq_seen').get().last_ms, 100)
+  await api('/backups/current')
+  const mapping = db.prepare('SELECT * FROM sync_map').all()
+  assert(mapping.length > 0)
+  db.exec('DROP TABLE backup_parts; DROP TABLE backups')
+  await api('upgrade', 'POST', { from: 3 })
+  assert.deepEqual(db.prepare('SELECT * FROM sync_map').all(), mapping)
   assert.deepEqual(db.prepare('SELECT * FROM entries ORDER BY id').all(), before)
   db.exec('DELETE FROM entries; DELETE FROM qq_seen')
   const names = ['课程群', '项目群', '小王']
@@ -289,6 +340,10 @@ async function ui() {
         window.dispatchEvent(new Event('taskflow-resume'))
       }
       window.TaskFlowMobile = {
+        backupFile: (kind, text) => {
+          if (kind === 'tfbackup') window.testFile = text
+          window.taskFlowFile('', kind === 'read' ? window.testFile : '')
+        },
         syncStatus: () => JSON.stringify(sync),
         syncCommand: (action, input) => {
           if (action === 'pair') Object.assign(sync, { paired: true, account: '同步测试' })
@@ -350,6 +405,35 @@ async function ui() {
     await page.locator('.quick input').fill('离线阅读')
     await page.locator('.quick input').press('Enter')
     await page.locator('.task strong').getByText('离线阅读').waitFor()
+    await page.locator('.summary').filter({ hasText: '离线阅读' }).click()
+    await page.getByLabel('开始时间', { exact: true }).fill('09:15')
+    await page.getByLabel('预计时长（分钟）').fill('35')
+    await btn('保存任务')
+    await closeToast()
+    await page.locator('.plan summary').click()
+    await page.getByText('至 09:50').waitFor()
+    await snap('planner')
+    await page.locator('.plan summary').click()
+    await dock('我的')
+    await page.locator('dialog').getByText('数据安全中心').click()
+    await btn('立即备份')
+    await page.getByText('已创建手动备份').waitFor()
+    await snap('safety')
+    await btn('设备诊断')
+    await page.getByText('系统后台限制').waitFor()
+    await btn('备份与恢复')
+    await btn('加密导出')
+    const pass = await page.evaluate(() => crypto.randomUUID())
+    await page.getByLabel('备份密码').fill(pass)
+    await page.getByLabel('确认密码').fill(pass)
+    await btn('确认导出')
+    await page.getByText('加密备份已导出', { exact: false }).waitFor()
+    await btn('导入备份')
+    await page.getByLabel('备份密码').fill(pass)
+    await btn('解密并预览')
+    await btn('确认恢复')
+    await page.getByText('没有需要补回的记录').waitFor()
+    await btn('关闭')
     await page.reload()
     await btn('完成离线阅读')
     await page.locator('.done').waitFor()

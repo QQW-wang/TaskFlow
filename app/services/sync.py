@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from pydantic import AwareDatetime, BaseModel, Field, ValidationError, model_validator
 from sqlalchemy import select, update
 
-from app.api.v1.workspace import ProjectInput
+from app.schemas.project import ProjectInput
 from app.models import FocusSession, Project, Suggestion, Task
 from app.models.sync import new_id, successor
 from app.schemas.task import TaskCreate, TaskRead, TaskStatus
@@ -28,6 +28,11 @@ class SharedTask(TaskCreate):
 
     @model_validator(mode="after")
     def check_dates(self):
+        if self.schedule and (
+            (self.schedule.start and not self.planned_date)
+            or (self.schedule.alerts and self.reminder_minutes is None)
+        ):
+            raise ValueError("请检查日程和提醒")
         if self.reminder_minutes is not None and not self.due_date:
             raise ValueError("提醒需要截止时间")
         if self.repeat_rule and not (self.due_date or self.planned_date):
@@ -49,6 +54,7 @@ class Change(BaseModel):
 
 
 class Exchange(BaseModel):
+    capabilities: bool = False
     changes: list[Change] = Field(max_length=20000)
     choices: dict[Digest, Literal["phone", "pc"]] = Field(default_factory=dict)
     cursor: Digest | None = None
@@ -100,6 +106,9 @@ async def snapshot(db, owner):
                 value = TaskRead.model_validate(row).model_dump(
                     mode="json", exclude={"id", "owner_id", "updated_at", "project_id"}
                 )
+                # Preserve existing 2.5 revisions until a schedule is actually added.
+                if value["schedule"] is None:
+                    del value["schedule"]
                 value.update(
                     project=ids.get(("project", row.project_id)),
                     next_created=row.next_created,
@@ -211,6 +220,7 @@ async def apply(db, owner, rows, writes):
             key[0] == "task"
             and not row.next_created
             and ("task", successor(key[1])) in rows
+            and ("task", successor(key[1])) not in removed
         ):
             row.next_created = True
 
@@ -249,6 +259,10 @@ async def exchange_workspace(db, link, exchange):
     if conflicts:
         return {"conflicts": conflicts}
     if writes:
+        if any(key in rows for key in writes):
+            from app.services.backups import protect
+
+            await protect(db, link.owner_id, "sync", values)
         await apply(db, link.owner_id, rows, writes)
         link.version += 1
         _, values = await snapshot(db, link.owner_id)

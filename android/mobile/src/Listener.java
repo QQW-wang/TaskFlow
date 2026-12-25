@@ -36,6 +36,12 @@ public final class Listener extends NotificationListenerService {
         }, repair);
     }
 
+    static void retry(Context context) {
+        synchronized (link) {
+            if (link.canRetry()) connect(context, false);
+        }
+    }
+
     // Explicit repair only, after checking the grant. Never change the user's permission.
     private static void resetBinding(Context app, ComponentName component) {
         if (Build.VERSION.SDK_INT >= 34) {
@@ -191,8 +197,10 @@ public final class Listener extends NotificationListenerService {
             try {
                 Capture batch = header(post);
                 if (batch != null) {
-                    report(Database.open(this).transaction(store ->
-                        batch.process(store, allowed -> readBody(post.getNotification().extras, allowed))));
+                    String result = Database.open(this).transaction(store ->
+                        batch.process(store, allowed -> readBody(post.getNotification().extras, allowed)));
+                    report(result);
+                    if (batch.createdTasks > 0) TodayWidget.refresh(this);
                 }
             } catch (Exception ignored) {
                 // Only expose the outcome. Never log the notification or sender.

@@ -33,6 +33,7 @@ public final class ListenerLinkTest implements ListenerLink.Platform {
         timeouts.remove().run();
         assert link.phase().equals("timeout") && timeouts.isEmpty();
         assert link.stage().equals("initial");
+        assert link.canRetry();
 
         Object first = new Object();
         link.start(this, true);
@@ -69,6 +70,7 @@ public final class ListenerLinkTest implements ListenerLink.Platform {
         failure = new SecurityException();
         link.start(this, false);
         assert link.phase().equals("denied");
+        assert !link.canRetry();
         failure = new IllegalStateException();
         link.start(this, true);
         assert link.phase().equals("failed");
@@ -77,6 +79,7 @@ public final class ListenerLinkTest implements ListenerLink.Platform {
         timeouts.remove().run();
         timeouts.remove().run();
         assert link.phase().equals("timeout") && link.repairing();
+        assert !link.canRetry();
         link.created(second);
         link.connected(second);
         assert link.phase().equals("connected");

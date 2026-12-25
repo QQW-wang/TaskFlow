@@ -102,13 +102,34 @@ final class Inbox {
             store.db.exec("INSERT OR REPLACE INTO qq_seen(digest,last_ms) VALUES(?,?)", digest, Long.toString(ms));
             if (rolling && last > 0) return "duplicate";
         }
+        String[] parts = text.split("[；;，,\\n。]+");
+        if (parts.length >= 2 && parts.length <= 6) {
+            List<JSONObject> drafts = new ArrayList<>();
+            for (String part : parts) {
+                JSONObject draft = Rules.extract(part.trim(), received, config.optJSONArray("keywords"));
+                if (draft == null || draft.isNull("planned_date")) break;
+                drafts.add(draft);
+            }
+            if (drafts.size() == parts.length) {
+                for (JSONObject draft : drafts) {
+                    saveItem(store, draft.put("split", true).put("clear", false), source, received, false, key);
+                    key = null;
+                }
+                return "pending";
+            }
+        }
+        return saveItem(store, item, source, received, smart, key);
+    }
+
+    private static String saveItem(Store store, JSONObject item, String source, Instant received,
+                                   boolean smart, String key) throws JSONException {
         boolean auto = smart && item.getBoolean("clear");
         String state = auto ? "automatic" : "pending";
         item.put("state", state).put("source", source).put("received_at", received.toString())
             .put("task_id", JSONObject.NULL);
         if (auto) attach(store, item);
         store.save("inbox", item);
-        if (manual) store.db.exec("UPDATE entries SET fingerprint=? WHERE id=?", key, Long.toString(item.getLong("id")));
+        if (key != null) store.db.exec("UPDATE entries SET fingerprint=? WHERE id=?", key, Long.toString(item.getLong("id")));
         return state;
     }
 
@@ -137,6 +158,8 @@ final class Inbox {
         if (!item.isNull("due_date"))
             item.put("planned_date", Instant.parse(item.getString("due_date")).atOffset(Rules.CHINA)
                 .toLocalDate().toString());
+        if (data.has("repeat_rule") && !item.isNull("planned_date"))
+            item.put("repeat_rule", data.get("repeat_rule"));
         attach(store, item);
         return store.save("inbox", item);
     }

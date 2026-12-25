@@ -22,7 +22,26 @@ class CheckItem(BaseModel):
     done: bool = False
 
 
+class Schedule(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    start: str | None = Field(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+    minutes: int = Field(ge=1, le=1440)
+    alerts: list[Literal[-15, 0, 10, 30, 60, 1440]] = Field(max_length=6)
+
+    @field_validator("alerts", mode="before")
+    @classmethod
+    def unique_offsets(cls, value):
+        if (
+            not isinstance(value, list)
+            or any(type(n) is not int for n in value)
+            or len(set(value)) != len(value)
+        ):
+            raise ValueError("请检查提醒时间")
+        return value
+
+
 class Planning(BaseModel):
+    schedule: Schedule | None = None
     project_id: int | None = Field(None, gt=0)
     planned_date: date | None = None
     tags: list[Label] = Field(default_factory=list, max_length=20)

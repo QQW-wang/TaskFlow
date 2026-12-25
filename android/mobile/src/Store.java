@@ -17,6 +17,7 @@ final class Store {
     }
 
     static void create(Sql db) {
+        Backup.create(db);
         createSeen(db);
         SyncData.create(db);
         db.exec("CREATE TABLE entries (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, " +
@@ -25,9 +26,10 @@ final class Store {
     }
 
     static void upgrade(Sql db, int from) {
-        if (from < 1 || from > 2) throw new IllegalStateException("Unsupported database version");
+        if (from < 1 || from > 3) throw new IllegalStateException("Unsupported database version");
         if (from == 1) createSeen(db);
-        SyncData.create(db);
+        if (from < 3) SyncData.create(db);
+        Backup.create(db);
     }
 
     final Sql db;
@@ -79,6 +81,7 @@ final class Store {
     private Object project(long id, String method, JSONObject body) throws JSONException {
         JSONObject p = id == 0 ? new JSONObject() : get("project", id);
         if (method.equals("DELETE")) {
+            Backup.save(this, "project");
             JSONArray tasks = list("task");
             for (int i = 0; i < tasks.length(); i++) {
                 JSONObject t = tasks.getJSONObject(i);
@@ -98,6 +101,7 @@ final class Store {
     }
 
     Object request(String path, String method, JSONObject body) throws JSONException {
+        if (path.startsWith("/backups")) return Backup.request(this, path, method, body);
         String route = method + " " + path;
         switch (route) {
             case "GET /tasks": return list("task");
@@ -128,12 +132,16 @@ final class Store {
             JSONObject t = get("task", id);
             if (parts.length == 3 && t.isNull("deleted_at")) {
                 if (method.equals("PATCH")) return Tasks.write(this, t, body);
-                if (method.equals("DELETE")) return save("task", t.put("deleted_at", Instant.now().toString()));
+                if (method.equals("DELETE")) {
+                    t.remove("snoozed_until");
+                    return save("task", t.put("deleted_at", Instant.now().toString()));
+                }
             }
             if (parts.length == 4 && !t.isNull("deleted_at")) {
                 if (parts[3].equals("restore") && method.equals("POST"))
                     return save("task", t.put("deleted_at", JSONObject.NULL));
                 if (parts[3].equals("purge") && method.equals("DELETE")) {
+                    Backup.save(this, "purge");
                     remove("task", id);
                     Inbox.forgetTask(this, id);
                     JSONArray sessions = list("focus");

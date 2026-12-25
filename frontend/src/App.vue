@@ -22,6 +22,7 @@ import {
   OctagonAlert,
   MessagesSquare,
   RefreshCw,
+  ShieldCheck,
 } from '@lucide/vue'
 import {
   api,
@@ -41,9 +42,12 @@ import {
 import Auth from './Auth.vue'
 import Editor from './Editor.vue'
 import Workspace from './Workspace.vue'
+import Plan from './Plan.vue'
 import QQInbox from './QQInbox.vue'
 import Insights from './Insights.vue'
 import SyncPanel from './SyncPanel.vue'
+import SafetyPanel from './SafetyPanel.vue'
+import { nextTick } from 'vue'
 import { useWorkspaceSync } from './sync'
 
 const nav = [
@@ -208,7 +212,9 @@ function remove(id: number) {
   return mutate('/tasks/' + id, 'DELETE', undefined, '已移到回收站', () => restore(id))
 }
 function patch(t: Task, data: Partial<Task>) {
-  const undoData = Object.fromEntries(Object.keys(data).map((k) => [k, t[k as keyof Task]]))
+  if (data.planned_date === null && t.schedule?.start)
+    data = { ...data, schedule: { ...t.schedule, start: null } }
+  const undoData = Object.fromEntries(Object.keys(data).map((k) => [k, t[k as keyof Task] ?? null]))
   const again = data.status === 'done' && t.repeat_rule
   return mutate(
     '/tasks/' + t.id,
@@ -299,17 +305,20 @@ function keyboard(e: KeyboardEvent) {
 }
 function tick() {
   now.value = Date.now()
+  if (mobile && reminders.value) return
   for (const t of active.value) {
     if (t.status === 'done' || !t.due_date || t.reminder_minutes === null) continue
-    const delta = now.value - Date.parse(t.due_date) + t.reminder_minutes * 60000
-    const k = ['tf-notified', t.owner_id, t.id, t.due_date, t.reminder_minutes].join('-')
-    if (delta >= 0 && delta < 60000 && !sessionStorage.getItem(k)) {
-      sessionStorage.setItem(k, '1')
-      notify('任务提醒 · ' + t.title)
-      if ('Notification' in window && Notification.permission === 'granted') {
-        try {
-          new Notification('TaskFlow', { body: t.title })
-        } catch {}
+    for (const offset of new Set([t.reminder_minutes, ...(t.schedule?.alerts ?? [])])) {
+      const delta = now.value - Date.parse(t.due_date) + offset * 60000
+      const k = ['tf-notified', t.owner_id, t.id, t.due_date, offset].join('-')
+      if (delta >= 0 && delta < 60000 && !sessionStorage.getItem(k)) {
+        sessionStorage.setItem(k, '1')
+        notify((offset < 0 ? '逾期提醒' : '任务提醒') + ' · ' + t.title)
+        if ('Notification' in window && Notification.permission === 'granted') {
+          try {
+            new Notification('TaskFlow', { body: t.title })
+          } catch {}
+        }
       }
     }
   }
@@ -329,6 +338,28 @@ function manageReminders() {
 }
 const badges = ref(0)
 const inboxVersion = ref('')
+const inbox = ref<InstanceType<typeof QQInbox>>()
+async function diagnoseListener() {
+  navigate('智能收件箱')
+  await nextTick()
+  inbox.value?.settingsTab()
+}
+let backedUp = '',
+  nextCheck = 0
+async function maintenance() {
+  const current = day()
+  if (Date.now() < nextCheck) return
+  nextCheck = Date.now() + 60000
+  if (mobile) window.TaskFlowMobile.retryListener?.()
+  if (backedUp !== current) {
+    try {
+      await api('/backups/save?daily=true', 'POST')
+      backedUp = current
+    } catch {
+      warn('每日备份失败，请检查存储空间，稍后会重试')
+    }
+  }
+}
 const { state: connection, command, refresh } = useWorkspaceSync(reload, warn)
 let syncTimer: number,
   syncing = false
@@ -336,6 +367,7 @@ async function sync() {
   if (!user.value || document.hidden || syncing) return
   syncing = true
   try {
+    await maintenance()
     const data = await api<Record<string, number[]>>('/qq/summary')
     badges.value = data.pending?.[0] || 0
     const version = JSON.stringify(data)
@@ -356,10 +388,23 @@ function back() {
   else return false
   return true
 }
+function shortcut() {
+  if (pending.value) return
+  const action = window.TaskFlowMobile.takeShortcut?.()
+  if (!action || editing.value || modal.value?.open) return
+  if (action === 'focus') navigate('专注')
+  if (action === 'add' || action === 'today') navigate('今天')
+  if (action === 'add') openEditor()
+  if (action.startsWith('task/')) {
+    const target = active.value.find((t) => t.id === Number(action.slice(5)))
+    if (target) openEditor(target)
+    else notify('任务已移除')
+  }
+}
 function resume() {
   reminders.value = window.TaskFlowMobile.remindersEnabled()
   tick()
-  void sync()
+  void sync().then(shortcut)
 }
 onMounted(async () => {
   syncTimer = window.setInterval(sync, 5000)
@@ -371,6 +416,7 @@ onMounted(async () => {
     window.addEventListener('taskflow-resume', resume)
     await login({ id: 1, username: '本机空间', email: '支持离线使用' })
     pending.value = false
+    shortcut()
   } else if (token())
     try {
       await login(await api<User>('/users/me'))
@@ -439,6 +485,10 @@ onUnmounted(() => {
           <span v-if="connection?.conflicts?.length">待处理</span>
           <span v-else-if="connection?.error">请检查</span>
         </button>
+        <button @click="show('数据安全中心')">
+          <ShieldCheck />
+          数据安全中心
+        </button>
       </nav>
       <button class="account" @click="show('个人设置')">
         <b>{{ user.username[0].toUpperCase() }}</b>
@@ -473,6 +523,7 @@ onUnmounted(() => {
         @notify="notify"
       />
       <QQInbox
+        ref="inbox"
         v-if="view === '智能收件箱'"
         :version="inboxVersion"
         :tasks="tasks"
@@ -498,11 +549,13 @@ onUnmounted(() => {
         @error="warn"
         @purge="
           (id) =>
-            confirm('永久删除这项任务？此操作无法撤销。', () =>
+            confirm('永久删除这项任务？删除前会保留本地快照。', () =>
               mutate('/tasks/' + id + '/purge', 'DELETE', null, '已永久删除'),
             )
         "
-      />
+      >
+        <Plan v-if="view === '今天'" :tasks="active" :now="now" @edit="openEditor" @patch="patch" />
+      </Workspace>
     </main>
     <footer class="dock">
       <button :class="{ accent: mobile && view === '今天' }" @click="navigate('今天')">
@@ -547,8 +600,15 @@ onUnmounted(() => {
         <h2>{{ panel }}</h2>
         <button aria-label="关闭" @click="modal?.close()"><X /></button>
       </header>
+      <SafetyPanel
+        v-if="panel === '数据安全中心'"
+        :state="connection"
+        @restored="refresh().then(reload)"
+        @sync="show('跨端同步')"
+        @listener="diagnoseListener"
+      />
       <SyncPanel
-        v-if="panel === '跨端同步'"
+        v-else-if="panel === '跨端同步'"
         :state="connection"
         @command="command"
         @refresh="refresh()"
@@ -563,6 +623,10 @@ onUnmounted(() => {
             <option value="dark">深色</option>
           </select>
         </label>
+        <button class="accent" @click="show('数据安全中心')">
+          <ShieldCheck />
+          数据安全中心
+        </button>
         <button class="accent" @click="show('跨端同步')">
           <RefreshCw />
           跨端同步

@@ -35,7 +35,7 @@ def main():
         from app.mobile import start_gateway
 
         start_gateway(folder)
-    print("TaskFlow 2.4   http://127.0.0.1:8765/app/")
+    print("TaskFlow 2.6   http://127.0.0.1:8765/app/")
     uvicorn.run("app.main:app", host="127.0.0.1", port=8765)
 
 

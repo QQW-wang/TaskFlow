@@ -47,6 +47,9 @@ public final class Driver implements Store.Sql {
                     (javax.net.ssl.HttpsURLConnection)url.openConnection(java.net.Proxy.NO_PROXY);
                 JSONObject reply = peer.send(connection, pairing, data.getJSONObject("body"));
                 return pairing ? peer.paired(reply) : reply;
+            case "notification":
+                return Reminders.action(store, data.getLong("id"), data.getLong("stamp"),
+                    data.getBoolean("complete"), data.getLong("now"));
             case "alarms":
                 Reminders plan = Reminders.collect(store, data.getLong("now"));
                 return new JSONObject().put("count", plan.count).put("next", plan.next);

@@ -9,6 +9,9 @@ const dialog = ref<HTMLDialogElement>(),
   busy = ref(false),
   step = ref('')
 const t = props.task
+const start = ref(t.schedule?.start ?? '')
+const minutes = ref(t.schedule?.minutes ?? 30)
+const alerts = ref([...(t.schedule?.alerts ?? [])])
 const opened = getVersion()
 const draft = ref({
   title: t.title ?? '',
@@ -44,6 +47,14 @@ async function save() {
       t.id ? 'PATCH' : 'POST',
       {
         ...d,
+        schedule: {
+          start: (d.planned_date && start.value) || null,
+          minutes: minutes.value,
+          alerts:
+            d.due_date && d.reminder_minutes !== null
+              ? alerts.value.filter((n) => n !== d.reminder_minutes)
+              : [],
+        },
         due_date: d.due_date ? new Date(d.due_date).toISOString() : null,
         reminder_minutes: d.due_date ? d.reminder_minutes : null,
         planned_date: d.planned_date || null,
@@ -108,6 +119,14 @@ onMounted(() => dialog.value?.showModal())
           <input type="datetime-local" v-model="draft.due_date" />
         </label>
         <label>
+          开始时间
+          <input type="time" v-model="start" :disabled="!draft.planned_date" />
+        </label>
+        <label>
+          预计时长（分钟）
+          <input type="number" v-model.number="minutes" min="1" max="1440" required />
+        </label>
+        <label>
           重复
           <select v-model="draft.repeat_rule">
             <option :value="null">不重复</option>
@@ -120,11 +139,35 @@ onMounted(() => dialog.value?.showModal())
           {{ mobile ? '任务提醒' : '页面内提醒' }}
           <select :disabled="!draft.due_date" v-model="draft.reminder_minutes">
             <option :value="null">不提醒</option>
-            <option v-for="m in [0, 10, 30, 60, 1440]" :value="m">
+            <option
+              v-for="m in new Set([0, 10, 30, 60, 1440, draft.reminder_minutes ?? 0])"
+              :value="m"
+            >
               {{ m ? '提前 ' + m + ' 分钟' : '到期时' }}
             </option>
           </select>
         </label>
+      </div>
+      <div v-if="draft.due_date && draft.reminder_minutes !== null">
+        <b>追加提醒</b>
+        <div class="extra-alerts">
+          <button
+            type="button"
+            v-for="n in [1440, 60, 30, 10, 0, -15].filter((n) => n !== draft.reminder_minutes)"
+            :aria-pressed="alerts.includes(n)"
+            @click="alerts = alerts.includes(n) ? alerts.filter((m) => m !== n) : [...alerts, n]"
+          >
+            {{
+              n < 0
+                ? '逾期 15 分钟'
+                : n === 0
+                  ? '到期时'
+                  : n === 1440
+                    ? '提前一天'
+                    : '提前 ' + n + ' 分钟'
+            }}
+          </button>
+        </div>
       </div>
       <small v-if="mobile && draft.reminder_minutes !== null && !reminders">
         当前仅支持应用内提醒，可在「我的」中开启系统任务提醒。
@@ -178,3 +221,20 @@ onMounted(() => dialog.value?.showModal())
     </form>
   </dialog>
 </template>
+<style scoped>
+.extra-alerts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+.extra-alerts button {
+  border: 1px solid var(--line);
+  font-size: 12px;
+}
+.extra-alerts [aria-pressed='true'] {
+  background: var(--tint);
+  border-color: var(--a);
+  color: var(--a);
+}
+</style>

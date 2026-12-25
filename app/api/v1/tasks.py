@@ -12,6 +12,7 @@ from app.api.deps import CurrentUser, DbSession
 from app.api.v1.workspace import owned_project
 from app.models import FocusSession, Suggestion
 from app.models.sync import new_id, successor
+from app.services.backups import protect
 from sqlalchemy import update
 from app.models.task import Task, TaskPriority, TaskStatus
 from app.schemas.task import (
@@ -146,6 +147,12 @@ async def apply_changes(db, task, data):
     previous = task.status or "todo"
     for key, value in data.items():
         setattr(task, key, value)
+    if task.schedule:
+        task.schedule = dict(
+            task.schedule,
+            start=task.schedule["start"] if task.planned_date else None,
+            alerts=task.schedule["alerts"] if task.reminder_minutes is not None else [],
+        )
     if task.reminder_minutes is not None and not task.due_date:
         raise HTTPException(422, "提醒需要截止时间")
     if task.repeat_rule and not (task.due_date or task.planned_date):
@@ -175,6 +182,7 @@ async def apply_changes(db, task, data):
                 tags=task.tags,
                 priority=task.priority,
                 reminder_minutes=task.reminder_minutes,
+                schedule=task.schedule,
                 repeat_rule=task.repeat_rule,
                 planned_date=planned,
                 due_date=due,
@@ -273,6 +281,7 @@ async def restore(task_id: int, db: DbSession, current_user: CurrentUser):
 @router.delete("/{task_id}/purge", status_code=204)
 async def purge(task_id: int, db: DbSession, current_user: CurrentUser):
     task = await _get_owned_task(task_id, current_user.id, db, trash=True)
+    await protect(db, current_user.id, "purge")
     await db.execute(
         update(FocusSession)
         .where(

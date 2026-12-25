@@ -5,7 +5,7 @@ import re
 CHINA = timezone(timedelta(hours=8))
 DAYS = "一二三四五六日"
 DATE = re.compile(
-    r"(今天|明天|后天|今晚|明晚|(?:本|这|下)?(?:周|星期)[一二三四五六日天]|(?:\d{4}年)?\d{1,2}月\d{1,2}[日号])"
+    r"(今天|明天|后天|今晚|明晚|每天|(?:\d{1,2}|[一二两三四五六七八九十])天(?:后|内)|(?:本|这|下|每)?(?:周|星期)[一二三四五六日天]|(?:\d{4}年)?\d{1,2}月\d{1,2}[日号])"
 )
 CLOCK = re.compile(
     r"(凌晨|上午|中午|下午|晚上|晚)?\s*(\d{1,2}|[零一二两三四五六七八九十]{1,3})(?:点(半|[0-5]?\d分?)?|[:：]([0-5]\d))"
@@ -30,7 +30,10 @@ def parse_date(text, now):
     try:
         if dates:
             value = dates[0].group()
-            if "月" in value:
+            if value.endswith(("天后", "天内")):
+                n = value[:-2]
+                when += timedelta(days=int(n) if n.isdigit() else HOUR[n])
+            elif "月" in value:
                 *year, month, day = map(int, re.findall(r"\d+", value))
                 when = when.replace(
                     year=year[0] if year else when.year, month=month, day=day
@@ -38,7 +41,7 @@ def parse_date(text, now):
             elif "周" in value or "星期" in value:
                 shift = DAYS.index(value[-1].replace("天", "日")) - when.weekday()
                 if value.startswith("下") or (
-                    shift < 0 and value.startswith(("周", "星期"))
+                    shift < 0 and value.startswith(("周", "星期", "每"))
                 ):
                     shift += 7
                 when += timedelta(days=shift)
@@ -57,12 +60,24 @@ def parse_date(text, now):
         due = datetime.combine(when, datetime.min.time(), tzinfo=CHINA).replace(
             hour=hour, minute=minute
         )
+        if dates and dates[0].group().startswith("每") and due <= now:
+            due += timedelta(days=1 if dates[0].group() == "每天" else 7)
+            when = due.date()
         clear = bool(
             dates and (part or colon or hour > 12 or "晚" in text) and due > now
         )
         return when.isoformat(), due.isoformat(), clear
     except (ValueError, KeyError, OverflowError):
         return None, None, False
+
+
+def split_drafts(text, received, original):
+    parts = [part.strip() for part in re.split(r"[；;，,\n。]+", text) if part.strip()]
+    if 2 <= len(parts) <= 6:
+        drafts = [extract(part, received) for part in parts]
+        if all(d and d["planned_date"] for d in drafts):
+            return [dict(d, split=True, clear=False) for d in drafts]
+    return [original]
 
 
 def extract(text, received):
@@ -78,7 +93,16 @@ def extract(text, received):
             title = CLOCK.sub("", title)
         title = re.sub(r"^(?:请大家|请你|请|麻烦你|记得|务必|在|之前|以前|前|于|[，,：:\s])+", "", title)
     title = re.sub(r"\s+", " ", title).strip(" ，。！!、") or text
+    repeat = None
+    if planned and not uncertain:
+        if "每天" in text:
+            repeat = "daily"
+        elif re.search("每(?:周|星期)[一二三四五六日天]", text):
+            repeat = "weekly"
+    if repeat or re.search("天内|天后|每天|每周|每星期", text):
+        clear = False
     return {
+        "repeat_rule": repeat,
         "title": title[:200],
         "priority": "high" if re.search("紧急|务必|尽快|重要|特急", text) else "medium",
         "planned_date": planned,

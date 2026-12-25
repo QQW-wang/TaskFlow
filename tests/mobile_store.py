@@ -29,6 +29,7 @@ def phone(tmp_path):
         "Reminders",
         "Capture",
         "SyncData",
+        "Backup",
         "SyncPeer",
     ]
     subprocess.run(

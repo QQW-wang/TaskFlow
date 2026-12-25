@@ -8,14 +8,10 @@ from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import CurrentUser, DbSession
 from app.models import FocusSession, Project, Task
+from app.schemas.project import ProjectInput
+from app.services.backups import protect
 
 router = APIRouter(tags=["工作空间"])
-
-
-class ProjectInput(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
-    name: str = Field(min_length=1, max_length=50)
-    color: str = Field(default="#635BD9", pattern="^#[0-9a-fA-F]{6}$")
 
 
 class ProjectRead(ProjectInput):
@@ -66,6 +62,7 @@ async def rename_project(
 @router.delete("/projects/{project_id}", status_code=204)
 async def remove_project(project_id: int, db: DbSession, user: CurrentUser):
     project = await owned_project(db, user.id, project_id)
+    await protect(db, user.id, "project")
     await db.execute(
         update(Task)
         .where(Task.project_id == project_id, Task.owner_id == user.id)
