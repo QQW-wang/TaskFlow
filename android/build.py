@@ -1,5 +1,6 @@
 """Build a locally signed APK with JDK 17+ and Android API 35 build tools."""
 import argparse
+from xml.etree import ElementTree
 import base64
 import hashlib
 import os
@@ -31,7 +32,10 @@ if not tools.is_dir():
 jdk = Path(os.environ["JAVA_HOME"]) / "bin"
 out = root / "dist"
 out.mkdir(exist_ok=True)
-apk = out / ("TaskFlow-Mobile-2.6.apk" if mobile else "TaskFlow-QQ-2.1.apk")
+version = ElementTree.parse(src / "AndroidManifest.xml").getroot().attrib[
+    "{http://schemas.android.com/apk/res/android}versionName"
+]
+apk = out / (f"TaskFlow-Mobile-{version}.apk" if mobile else "TaskFlow-QQ-2.1.apk")
 local = root / ".local"
 local.mkdir(exist_ok=True, mode=0o700)
 store = local / "android.p12"
@@ -165,3 +169,8 @@ with tempfile.TemporaryDirectory(dir=out) as folder:
     )
     run(*signer, "verify", "--verbose", "--print-certs", apk)
     run(tools / "aapt.exe", "dump", "badging", apk)
+    if mobile:
+        checksum = hashlib.sha256(apk.read_bytes()).hexdigest()
+        apk.with_suffix(".apk.sha256").write_text(
+            f"{checksum}  {apk.name}\n", encoding="ascii"
+        )

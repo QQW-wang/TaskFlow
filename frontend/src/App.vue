@@ -43,6 +43,7 @@ import Auth from './Auth.vue'
 import Editor from './Editor.vue'
 import Workspace from './Workspace.vue'
 import Plan from './Plan.vue'
+import type { Change } from './autoplan'
 import QQInbox from './QQInbox.vue'
 import Insights from './Insights.vue'
 import SyncPanel from './SyncPanel.vue'
@@ -74,6 +75,14 @@ const view = ref('今天'),
   editing = ref<Partial<Task>>(),
   menu = ref(false),
   fold = ref(false)
+const palettes = [
+  ['iris', '鸢尾紫', '#5c51cf'],
+  ['ocean', '海蓝', '#1761ba'],
+  ['pine', '松绿', '#087361'],
+  ['berry', '莓红', '#ae385e'],
+  ['amber', '琥珀', '#a04f13'],
+]
+const accent = ref(palettes.find(([id]) => id === localStorage.getItem('tf-accent'))?.[0] ?? 'iris')
 const theme = ref(localStorage.getItem('tf-theme') || 'auto'),
   modal = ref<HTMLDialogElement>(),
   panel = ref('')
@@ -94,6 +103,8 @@ let timer: number,
   toast: number,
   request = 0
 watchEffect(() => {
+  document.documentElement.dataset.accent = accent.value
+  localStorage.setItem('tf-accent', accent.value)
   document.documentElement.dataset.theme = theme.value
   localStorage.setItem('tf-theme', theme.value)
 })
@@ -210,6 +221,18 @@ function restore(id: number) {
 }
 function remove(id: number) {
   return mutate('/tasks/' + id, 'DELETE', undefined, '已移到回收站', () => restore(id))
+}
+async function applied(reverse: Change[]) {
+  await reload()
+  notify('已安排 ' + reverse.length + ' 项任务', async () => {
+    try {
+      await api('/tasks/plan', 'POST', { changes: reverse })
+      notify('已撤销本批排程')
+    } catch (e) {
+      warn(e)
+    }
+    await reload()
+  })
 }
 function patch(t: Task, data: Partial<Task>) {
   if (data.planned_date === null && t.schedule?.start)
@@ -333,6 +356,10 @@ function enable() {
   )
 }
 const reminders = ref(mobile && window.TaskFlowMobile.remindersEnabled())
+const overdue = ref(mobile ? window.TaskFlowMobile.overdueInterval() : 0)
+function saveOverdueInterval() {
+  window.TaskFlowMobile.setOverdueInterval(overdue.value)
+}
 function manageReminders() {
   window.TaskFlowMobile.manageReminders()
 }
@@ -346,11 +373,18 @@ async function diagnoseListener() {
 }
 let backedUp = '',
   nextCheck = 0
+const recoveryHint = ref(mobile && !localStorage.getItem('tf-recovery-seen'))
+const backupFailed = ref(false)
+function dismissRecovery() {
+  recoveryHint.value = false
+  localStorage.setItem('tf-recovery-seen', '1')
+}
 async function maintenance() {
   const current = day()
   if (Date.now() < nextCheck) return
   nextCheck = Date.now() + 60000
   if (mobile) window.TaskFlowMobile.retryListener?.()
+  if (mobile) window.TaskFlowMobile.backupCommand('check', '')
   if (backedUp !== current) {
     try {
       await api('/backups/save?daily=true', 'POST')
@@ -368,6 +402,10 @@ async function sync() {
   syncing = true
   try {
     await maintenance()
+    if (mobile) {
+      const status = JSON.parse(window.TaskFlowMobile.backupStatus())
+      backupFailed.value = !!((status.pc || status.folder) && status.error && !status.busy)
+    }
     const data = await api<Record<string, number[]>>('/qq/summary')
     badges.value = data.pending?.[0] || 0
     const version = JSON.stringify(data)
@@ -539,6 +577,8 @@ onUnmounted(() => {
         :project="project"
         :projects="projects"
         :tasks="visible"
+        :all-tasks="active"
+        :sessions="sessions"
         :now="now"
         :loading="loading"
         @edit="openEditor"
@@ -554,7 +594,39 @@ onUnmounted(() => {
             )
         "
       >
-        <Plan v-if="view === '今天'" :tasks="active" :now="now" @edit="openEditor" @patch="patch" />
+        <div
+          class="recovery"
+          v-if="
+            recoveryHint &&
+            view === '今天' &&
+            !loading &&
+            !tasks.length &&
+            !projects.length &&
+            !sessions.length
+          "
+        >
+          <button aria-label="关闭恢复引导" @click="dismissRecovery"><X /></button>
+          <h3>换手机或重新安装了？</h3>
+          <p>从加密备份恢复，或连接原电脑取回已同步的数据。也可以直接新建任务。</p>
+          <div class="inline">
+            <button class="accent" @click="show('从备份恢复')">从备份恢复</button>
+            <button @click="show('跨端同步')">连接原电脑</button>
+          </div>
+        </div>
+        <button v-if="backupFailed && view === '今天'" class="danger" @click="show('自动备份')">
+          <OctagonAlert />
+          有备份未完成，查看并重试
+        </button>
+        <Plan
+          v-if="view === '今天'"
+          :tasks="active"
+          :sessions="sessions"
+          @applied="applied"
+          @refresh="reload"
+          :now="now"
+          @edit="openEditor"
+          @patch="patch"
+        />
       </Workspace>
     </main>
     <footer class="dock">
@@ -589,6 +661,8 @@ onUnmounted(() => {
     <Editor
       v-if="editing"
       :task="editing"
+      :tasks="active"
+      :sessions="sessions"
       :reminders="reminders"
       :projects="projects"
       @saved="saved"
@@ -601,7 +675,9 @@ onUnmounted(() => {
         <button aria-label="关闭" @click="modal?.close()"><X /></button>
       </header>
       <SafetyPanel
-        v-if="panel === '数据安全中心'"
+        v-if="panel === '数据安全中心' || panel === '从备份恢复' || panel === '自动备份'"
+        :initial-auto="panel === '自动备份'"
+        :initial-import="panel === '从备份恢复'"
         :state="connection"
         @restored="refresh().then(reload)"
         @sync="show('跨端同步')"
@@ -623,6 +699,19 @@ onUnmounted(() => {
             <option value="dark">深色</option>
           </select>
         </label>
+        <div class="swatches" role="group" aria-label="主题色">
+          <span>主题色 · {{ palettes.find((p) => p[0] === accent)?.[1] }}</span>
+          <button
+            v-for="[id, name, color] in palettes"
+            :key="id"
+            :aria-label="name"
+            :aria-pressed="accent === id"
+            :style="{ backgroundColor: color }"
+            @click="accent = id"
+          >
+            <CheckCircle2 v-if="accent === id" />
+          </button>
+        </div>
         <button class="accent" @click="show('数据安全中心')">
           <ShieldCheck />
           数据安全中心
@@ -637,7 +726,16 @@ onUnmounted(() => {
             <CalendarClock />
             {{ reminders ? '管理系统任务提醒' : '开启系统任务提醒' }}
           </button>
-          <small>请在任务详情中设置提醒时间。省电模式可能导致通知延迟。</small>
+          <label>
+            逾期追加提醒
+            <select v-model="overdue" @change="saveOverdueInterval">
+              <option :value="0">关闭</option>
+              <option v-for="n in [15, 30, 60]" :value="n">每 {{ n }} 分钟，最多 3 次</option>
+            </select>
+          </label>
+          <small>
+            仅本机已设提醒的未完成任务。按截止时间计算，重合时只提醒一次。省电模式可能延迟投递。
+          </small>
           <button class="accent" @click="navigate('智能收件箱')">
             <MessagesSquare />
             QQ 通知转任务
@@ -707,3 +805,22 @@ onUnmounted(() => {
     <button aria-label="关闭提示" @click="message = ''"><X /></button>
   </div>
 </template>
+<style scoped>
+.recovery {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  padding: 14px;
+  margin-top: 14px;
+}
+.recovery > button {
+  float: right;
+}
+.recovery p {
+  font-size: 13px;
+  margin: 5px 0 8px;
+}
+.recovery .inline {
+  flex-wrap: wrap;
+}
+</style>

@@ -1,0 +1,6 @@
+<resources>
+    <color name="widget_panel">#F6F5FF</color>
+    <color name="widget_title">#5144B8</color>
+    <color name="widget_text">#232541</color>
+    <color name="widget_late">#AD3041</color>
+</resources>

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import { mkdirSync, existsSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
+import { seal } from '../src/archive.ts'
 mkdirSync('.tmp', { recursive: true })
 const python =
   ['.venv/Scripts/python.exe', '../.venv/Scripts/python.exe'].find((p) => existsSync(p)) || 'python'
@@ -75,7 +76,39 @@ try {
   }
   await btn('完成整理下周的读书清单')
   await page.locator('.done').waitFor()
+  // Simulate a previously deposited phone copy. The real deposit is exercised over JVM HTTPS.
+  const pass = randomUUID()
+  const encrypted = await seal(
+    {
+      format: 1,
+      created: Date.now(),
+      records: [
+        { kind: 'project', uid: 'a'.repeat(32), value: { name: '手机项目', color: '#123456' } },
+      ],
+    },
+    pass,
+  )
+  await page.route('**/api/v1/backups', async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({
+      json: [
+        { id: 98765, created: Date.now(), reason: 'phone', tasks: 0 },
+        ...(await response.json()),
+      ],
+    })
+  })
+  await page.route('**/api/v1/backups/98765', (route) => route.fulfill({ json: { encrypted } }))
   await btn('数据安全中心')
+  await btn('解密')
+  await fill('备份密码', pass)
+  await btn('解密并预览')
+  await page.getByText('1 个项目 · 0 项任务', { exact: false }).waitFor()
+  await btn('取消')
+  const savedFile = page.waitForEvent('download')
+  await btn('下载')
+  const download = await savedFile
+  assert(download.suggestedFilename().endsWith('.tfbackup'))
+  assert.equal((await import('node:fs')).readFileSync(await download.path(), 'utf8'), encrypted)
   await btn('立即备份')
   await page.getByText('已创建手动备份').waitFor()
   await btn('预览')
@@ -120,12 +153,14 @@ try {
   await page.setViewportSize({ width: 375, height: 800 })
   await click('我的')
   await page.getByLabel('外观').selectOption('dark')
+  await btn('松绿')
+  assert.equal(await page.locator('html').getAttribute('data-accent'), 'pine')
   await btn('关闭')
   await page.waitForTimeout(300)
   await snap('mobile')
   for (const width of [320, 375, 768, 1024]) {
     await page.setViewportSize({ width, height: 800 })
-    for (const name of ['看板', '日历', '列表']) {
+    for (const name of ['看板', '四象限', '日历', '周视图', '月视图', '列表']) {
       await click(name)
       assert.ok(
         await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
@@ -170,8 +205,14 @@ try {
   await click('统计')
   await page.getByRole('button', { name: '近七天', exact: true }).click()
   await page.getByText('效率复盘').waitFor()
+  await btn('专注分钟')
+  await page.locator('.bars button').first().click()
+  assert.equal(await page.locator('.bars button').first().getAttribute('aria-pressed'), 'true')
   await page.locator('.heat span').first().waitFor()
   await click('专注')
+  await page.getByRole('button', { name: /填入计时器/ }).click()
+  assert.notEqual(await page.getByLabel('关联任务').inputValue(), '')
+  assert(await page.getByRole('button', { name: '开始专注' }).isVisible())
   await click('1 分')
   await click('开始专注')
   await click('暂停')

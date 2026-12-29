@@ -35,23 +35,32 @@ public final class Driver implements Store.Sql {
         switch (path) {
             case "upgrade": Store.upgrade(this, data.optInt("from", 1)); return true;
             case "create": Store.create(this); return true;
+            case "seal": return PortableBackup.seal(Backup.current(store),data.getString("password").toCharArray());
+            case "upgradePoint": return Backup.save(store,"upgrade");
+            case "retry": return PortableBackup.nextRetry(0, data.getInt("failures"));
+            case "due": return PortableBackup.due(data.getLong("last"),data.getLong("now"),java.time.ZoneId.of("Asia/Shanghai"));
             case "changes": return SyncData.changes(store);
+            case "pending": return SyncData.pending(store);
             case "apply": return SyncData.apply(store, data.getJSONArray("sent"), data.getJSONArray("records"));
             case "peer": return new SyncPeer(data.getString("code")).ip;
             case "loopback":
                 SyncPeer peer = new SyncPeer(data.getString("code"));
                 boolean pairing = data.getBoolean("pairing");
                 java.net.URL url = new java.net.URL("https://127.0.0.1:" + data.getInt("port")
-                    + "/api/v1/sync/" + (pairing ? "connect" : "exchange"));
+                    + "/api/v1/sync/" + (data.has("file") ? "backup" : pairing ? "connect" : "exchange"));
                 javax.net.ssl.HttpsURLConnection connection =
                     (javax.net.ssl.HttpsURLConnection)url.openConnection(java.net.Proxy.NO_PROXY);
+                if (data.has("file")) {
+                    peer.upload(connection, data.getString("file"));
+                    return true;
+                }
                 JSONObject reply = peer.send(connection, pairing, data.getJSONObject("body"));
                 return pairing ? peer.paired(reply) : reply;
             case "notification":
                 return Reminders.action(store, data.getLong("id"), data.getLong("stamp"),
                     data.getBoolean("complete"), data.getLong("now"));
             case "alarms":
-                Reminders plan = Reminders.collect(store, data.getLong("now"));
+                Reminders plan = Reminders.collect(store, data.getLong("now"), data.optInt("interval", 0));
                 return new JSONObject().put("count", plan.count).put("next", plan.next);
             case "parse": return Rules.extract(data.getString("text"), Instant.parse(data.getString("received")));
             case "capture":

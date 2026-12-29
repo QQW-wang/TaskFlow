@@ -8,7 +8,7 @@ import javax.net.ssl.*;
 import org.json.*;
 import static local.taskflow.mobile.Store.check;
 
-/** Only the two fixed workspace endpoints on a pinned private IPv4 address. */
+/** Only fixed workspace endpoints on a pinned private IPv4 address. */
 final class SyncPeer {
     private static final int LIMIT = 12 * 1024 * 1024;
     final String ip, pin, workspace, token;
@@ -37,7 +37,22 @@ final class SyncPeer {
         return send((HttpsURLConnection) url.openConnection(Proxy.NO_PROXY), pairing, data);
     }
 
+    void backup(String file) throws Exception {
+        URL url = new URL("https://" + ip + ":8766/api/v1/sync/backup");
+        upload((HttpsURLConnection) url.openConnection(Proxy.NO_PROXY), file);
+    }
+
+    void upload(HttpsURLConnection con, String file) throws Exception {
+        byte[] bytes = file.getBytes(StandardCharsets.US_ASCII);
+        JSONObject result = transfer(con, bytes, true, false);
+        check(SyncData.digest(bytes).equals(result.optString("checksum")), "电脑未确认收到完整备份");
+    }
+
     JSONObject send(HttpsURLConnection con, boolean pairing, JSONObject data) throws Exception {
+        return transfer(con, data.toString().getBytes(StandardCharsets.UTF_8), false, pairing);
+    }
+
+    private JSONObject transfer(HttpsURLConnection con, byte[] bytes, boolean backup, boolean pairing) throws Exception {
         SSLContext ssl = SSLContext.getInstance("TLS");
         ssl.init(null, new TrustManager[]{new X509TrustManager() {
             public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
@@ -57,13 +72,13 @@ final class SyncPeer {
             con.setReadTimeout(15000);
             con.setRequestMethod("POST");
             con.setRequestProperty("X-TaskFlow-Sync", token);
-            con.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            con.setRequestProperty("Content-Type", backup ? "application/octet-stream" : "application/json; charset=utf-8");
             con.setDoOutput(true);
-            byte[] bytes = data.toString().getBytes(StandardCharsets.UTF_8);
-            check(bytes.length <= LIMIT, "单次同步超过 12 MB");
+            check(bytes.length <= (backup ? 18 * 1024 * 1024 : LIMIT), "传输数据过大");
             con.setFixedLengthStreamingMode(bytes.length);
             try (OutputStream out = con.getOutputStream()) { out.write(bytes); }
             int status = con.getResponseCode();
+            check(status != 404 || !backup, "请将电脑端升级到 2.7 或更高版本");
             check(status != 401, pairing ? "配对码过期或已用，请重新生成" : "连接已失效，请在电脑端重新配对");
             check(status != 413, "单次同步超过 12 MB");
             check(status != 422, "请检查记录格式和长度，确认两端版本一致");

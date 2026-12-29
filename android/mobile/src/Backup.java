@@ -55,7 +55,8 @@ final class Backup {
         }
         if (!reason.equals("daily")) {
             String group = reason.equals("manual") ? "reason='manual'" :
-                reason.equals("sync") ? "reason='sync'" : "reason NOT IN ('daily','manual','sync')";
+                reason.equals("sync") ? "reason='sync'" : reason.equals("upgrade") ? "reason='upgrade'" :
+                "reason NOT IN ('daily','manual','sync','upgrade')";
             for (String[] row : db.query("SELECT id FROM backups WHERE " + group + " ORDER BY id DESC LIMIT -1 OFFSET 7"))
                 remove(db, row[0]);
         }

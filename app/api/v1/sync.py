@@ -1,4 +1,4 @@
-"""Account management stays on the PC. Only the two device operations run on LAN."""
+"""Account management stays on the PC. Paired devices can exchange data or deposit a copy."""
 from hashlib import sha256
 import os
 import secrets
@@ -13,6 +13,7 @@ from sqlalchemy import select, update
 from app.api.deps import CurrentUser, DbSession
 from app.models import SyncLink, User
 from app.services.sync import Exchange, exchange_workspace
+from app.services.backups import receive_phone_copy
 
 router = APIRouter(prefix="/sync", tags=["跨端同步"])
 gateway = APIRouter(prefix="/sync")
@@ -122,13 +123,12 @@ async def connect(db: DbSession, key: Key, response: Response):
     return {"workspace": link.workspace, "account": user.username, "token": token}
 
 
-@gateway.post("/exchange")
-async def exchange(request: Request, db: DbSession, key: Key):
+async def device_request(request, db, key, limit):
     # Don't acquire a database write lock while waiting for bytes over Wi-Fi.
     body = bytearray()
     async for chunk in request.stream():
-        if len(body) + len(chunk) > LIMIT:
-            raise HTTPException(413, "同步数据过大")
+        if len(body) + len(chunk) > limit:
+            raise HTTPException(413, "传输数据过大")
         body.extend(chunk)
     now = int(time.time())
     link = await db.scalar(
@@ -139,6 +139,23 @@ async def exchange(request: Request, db: DbSession, key: Key):
     )
     if not link:
         raise HTTPException(401, "请重新配对")
+    return link, body
+
+
+@gateway.post("/backup")
+async def deposit(request: Request, db: DbSession, key: Key):
+    link, body = await device_request(request, db, key, 18 * 1024 * 1024)
+    try:
+        checksum = await receive_phone_copy(db, link.owner_id, body)
+    except ValueError:
+        raise HTTPException(422, "加密备份格式错误") from None
+    await db.commit()
+    return {"checksum": checksum}
+
+
+@gateway.post("/exchange")
+async def exchange(request: Request, db: DbSession, key: Key):
+    link, body = await device_request(request, db, key, LIMIT)
     try:
         payload = Exchange.model_validate_json(body)
     except ValidationError:

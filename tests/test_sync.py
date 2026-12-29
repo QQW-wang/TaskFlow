@@ -1,3 +1,6 @@
+import json
+import shutil
+import subprocess
 import time
 import socket
 from threading import Thread
@@ -134,6 +137,31 @@ async def test_merge_replay_references_and_purge(client, lan):
 
 
 @pytest.mark.asyncio
+async def test_keep_valid_choices_when_another_conflict_changes(client, lan):
+    user = await register_and_login(client)
+    key = await pair(client, lan, user)
+    paths = []
+    for title in ["甲", "乙"]:
+        task = await create_task(client, user, title=title)
+        paths.append(API + "/tasks/" + str(task["id"]))
+    records = (await send(lan, key))["records"]
+    changes = [edit(r, title="手机" + r["value"]["title"]) for r in records]
+    for path, title in zip(paths, ["电脑甲", "电脑乙"]):
+        await client.patch(path, headers=user, json={"title": title})
+    first, second = (await send(lan, key, changes))["conflicts"]
+    await client.patch(paths[1], headers=user, json={"title": "电脑乙新版"})
+    choices = {first["ticket"]: "phone", second["ticket"]: "pc"}
+    retry = (await send(lan, key, changes, choices=choices))["conflicts"]
+    assert len(retry) == 2
+    assert retry[0]["ticket"] == first["ticket"]
+    assert retry[1]["ticket"] != second["ticket"]
+    assert (await client.get(paths[0], headers=user)).json()["title"] == "电脑甲"
+    choices = {retry[0]["ticket"]: "phone", retry[1]["ticket"]: "pc"}
+    result = await send(lan, key, changes, choices=choices)
+    assert [r["value"]["title"] for r in result["records"]] == ["手机甲", "电脑乙新版"]
+
+
+@pytest.mark.asyncio
 async def test_atomic_conflict_and_stale_decision(client, lan):
     user = await register_and_login(client)
     key = await pair(client, lan, user)
@@ -144,12 +172,16 @@ async def test_atomic_conflict_and_stale_decision(client, lan):
     changes = [edit(record, title="手机"), create("project", {"name": "离线"})]
     conflict = (await send(lan, key, changes))["conflicts"][0]
     assert conflict["pc"]["title"] == "电脑"
+    assert conflict["ordinary"] is True
+    rescheduled = [edit(record, title="手机", planned_date="2030-02-01")]
+    assert (await send(lan, key, rescheduled))["conflicts"][0]["ordinary"] is False
     assert not (await client.get(API + "/projects", headers=user)).json()
     await client.delete(path, headers=user)
     stale = (await send(lan, key, changes, choices={conflict["ticket"]: "phone"}))[
         "conflicts"
     ][0]
     assert stale["pc"]["deleted_at"]
+    assert stale["ordinary"] is False
     result = await send(lan, key, changes, choices={stale["ticket"]: "phone"})
     assert len(result["records"]) == 2
     assert (await client.get(path, headers=user)).json()["title"] == "手机"
@@ -163,6 +195,7 @@ async def test_atomic_conflict_and_stale_decision(client, lan):
     await client.delete(path + "/purge", headers=user)
     conflict = (await send(lan, key, changes))["conflicts"][0]
     assert conflict["pc"] is None
+    assert conflict["ordinary"] is False
     result = await send(lan, key, changes, choices={conflict["ticket"]: "pc"})
     assert len(result["records"]) == 1
 
@@ -195,12 +228,17 @@ async def test_mobile_roundtrip(phone, client, lan):
     phone("/focus", "POST", task_id=mobile["id"], minutes=15)
     phone("/qq/settings", "PUT", sources=["测试组"], mode="review")
     phone("event", "POST", source="测试组", text="请明天下午三点提交示例")
+    summary = phone("pending")
+    assert summary["added"] == 3 and summary["focus"] == 1
+    assert "测试组" not in str(summary) and "手机" not in str(summary)
 
     async def roundtrip(**options):
         sent = phone("changes")
         result = await send(lan, key, sent, **options)
         assert phone("apply", sent=sent, records=result["records"])
         assert not phone("changes")
+        checked = phone("pending")
+        assert not any(checked[k] for k in ("added", "edited", "removed"))
         return result["records"]
 
     sent = phone("changes")
@@ -215,9 +253,11 @@ async def test_mobile_roundtrip(phone, client, lan):
     assert next(t for t in tasks if t["title"] == "电脑")["schedule"] == schedule
     schedule["minutes"] = 50
     phone(local_pc, "PATCH", schedule=schedule)
+    assert phone("pending")["edited"] == 1
     await roundtrip()
     assert (await client.get(pc_path, headers=user)).json()["schedule"] == schedule
     phone(local_pc, "DELETE")
+    assert phone("pending")["trash"] == 1
     await roundtrip()
     assert (await client.get(pc_path, headers=user)).status_code == 404
     await client.post(pc_path + "/restore", headers=user)
@@ -242,8 +282,92 @@ async def test_mobile_roundtrip(phone, client, lan):
     await roundtrip()
     assert len(phone("/tasks")) == 2
     phone("/projects/" + str(project["id"]), "DELETE")
+    assert phone("pending")["removed"] == 1
     await roundtrip()
     assert all(not t["project_id"] for t in phone("/tasks"))
+
+
+async def test_phone_copy_access_and_retention(client, lan):
+    import base64
+
+    user = await register_and_login(client)
+    other = await register_and_login(client, email="other@demo.com", username="other")
+    key = await pair(client, lan, user)
+    url = SYNC + "/backup"
+    history = API + "/backups"
+    await client.post(history + "/save", headers=user)
+    assert (await lan.post(url, content=b"not a file", headers=key)).status_code == 422
+    assert (await client.post(url, headers=key)).status_code == 404
+    for _ in range(8):
+        file = (
+            b"TFB1."
+            + base64.b64encode(uuid4().bytes)
+            + b"."
+            + base64.b64encode(uuid4().bytes[:12])
+            + b"."
+            + base64.b64encode(uuid4().bytes * 2)
+        )
+        assert (await lan.post(url, content=file, headers=key)).status_code == 200
+    points = (await client.get(history, headers=user)).json()
+    assert len(points) == 8 and points[-1]["reason"] == "manual"
+    assert all(p["reason"] == "phone" for p in points[:-1])
+    path = history + "/" + str(points[0]["id"])
+    assert (await client.get(path, headers=other)).status_code == 404
+    # DELETE is idempotent even for absent IDs. Confirm the owner's file survives.
+    assert (await client.delete(path, headers=other)).status_code == 204
+    assert (await client.get(path, headers=user)).json() == {"encrypted": file.decode()}
+    assert (await lan.get(path, headers=key)).status_code == 404
+    await client.delete(SYNC + "/pair", headers=user)
+    assert (await lan.post(url, content=file, headers=key)).status_code == 401
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Requires frontend Node runtime")
+async def test_phone_recovery_after_unpair(phone, client, lan):
+    """Recover a deposited copy without the phone, pairing or any prior sync."""
+    user = await register_and_login(client)
+    key = await pair(client, lan, user)
+    project = phone("/projects", "POST", name="课程设计", color="#123456")
+    task = phone(
+        "/tasks", "POST", title="整理实验记录", project_id=project["id"],
+        planned_date="2028-03-02", schedule=dict(start="11:15", minutes=45, alerts=[15, 0]),
+        subtasks=[dict(title="检查图表", done=True)],
+    )
+    phone("/focus", "POST", task_id=task["id"], minutes=30)
+    password = uuid4().hex
+    payload = phone("seal", password=password)
+    upload = await lan.post(SYNC + "/backup", content=payload.encode(), headers=key)
+    assert upload.status_code == 200
+    (await client.delete(SYNC + "/pair", headers=user)).raise_for_status()
+
+    path = API + "/backups"
+    assert (await client.get(path + "/current", headers=user)).json()["records"] == []
+    [point] = (await client.get(path, headers=user)).json()
+    download = await client.get(f"{path}/{point['id']}", headers=user)
+    # Use the same TypeScript decoder as the desktop import dialog.
+    decoded = subprocess.run(
+        ["node", "--experimental-strip-types", "--input-type=module", "-e", """
+        import { readFileSync } from 'node:fs'
+        import { unseal } from './frontend/src/archive.ts'
+        const { encrypted, password } = JSON.parse(readFileSync(0, 'utf8'))
+        console.log(JSON.stringify(await unseal(encrypted, password)))
+        """],
+        input=json.dumps(dict(download.json(), password=password)),
+        encoding="utf-8", stdout=subprocess.PIPE, check=True, timeout=30,
+    )
+    archive = json.loads(decoded.stdout)
+    for expected in (3, 0):
+        result = await client.post(
+            path + "/restore", headers=user, json=dict(mode="merge", archive=archive)
+        )
+        assert result.json() == {"changed": expected}
+    records = (await client.get(path + "/current", headers=user)).json()["records"]
+    assert len(records) == 3
+    by_kind = {r["kind"]: r for r in records}
+    restored = by_kind["task"]["value"]
+    assert restored["project"] == by_kind["project"]["uid"]
+    assert by_kind["focus"]["value"]["task"] == by_kind["task"]["uid"]
+    for field in ("title", "planned_date", "schedule", "subtasks"):
+        assert restored[field] == task[field]
 
 
 async def test_tls_loopback(phone, client, monkeypatch, tmp_path):
@@ -291,6 +415,14 @@ async def test_tls_loopback(phone, client, monkeypatch, tmp_path):
                 phone("loopback", code="|".join(bad), pairing=True, port=port, body={})
             paired = phone("loopback", code=code, pairing=True, port=port, body={})
             phone("/tasks", "POST", title="手机新任务")
+            file = phone("seal", password=uuid4().hex)
+            assert phone("loopback", code=paired, pairing=False, port=port, file=file)
+            assert phone("loopback", code=paired, pairing=False, port=port, file=file)
+            history = (await client.get(API + "/backups", headers=user)).json()
+            assert len(history) == 1 and history[0]["reason"] == "phone"
+            point = API + "/backups/" + str(history[0]["id"])
+            assert (await client.get(point, headers=user)).json() == {"encrypted": file}
+            assert (await client.get(API + "/tasks", headers=user)).json()["total"] == 1
             changes = phone("changes")
             result = phone(
                 "loopback",

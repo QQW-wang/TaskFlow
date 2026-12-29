@@ -2,11 +2,67 @@
 
 ## 接手摘要
 
-- **项目**　[QQW-wang/TaskFlow](https://github.com/QQW-wang/TaskFlow)。分支 release/v2.6，基于 release/v2.4 的 5a5789e，合并了 2.5 数据安全与稳定性增强版和 2.6 智能日程与效率增强版。
-- **构建产物**　`dist/TaskFlow-Mobile-2.6.apk` 是手机独立版，`frontend/dist/` 是配套电脑端页面。`dist/TaskFlow-QQ-2.1.apk` 是旧助手。构建产物均未随源码入库。
+- **项目**　[QQW-wang/TaskFlow](https://github.com/QQW-wang/TaskFlow)。当前工作树为 **3.5 本机待同步统计版**，尚未推送。当前分支 `feature/android-standalone` 仍指向 `75ad622`（2.3.1）。2.4 已推送至 `release/v2.4`，2.5 和 2.6 已合并推送至 [release/v2.6](https://github.com/QQW-wang/TaskFlow/tree/release/v2.6)。请保留现有工作树及新增文件。
+- **构建产物**　`dist/TaskFlow-Mobile-3.5.apk` 是手机独立版，`frontend/dist/` 是配套电脑端页面。`dist/TaskFlow-QQ-2.1.apk` 是旧助手。构建产物均未随源码入库。
 - **核心目标**　手机独立管理任务，即使电脑关机也能从已授权的 QQ 系统通知中识别任务。当前采用本地规则，暂不接入大模型。
-- **当前进度**　[数据安全中心](docs/backup.md)支持本地快照、手动加密导出和恢复。新增智能日程、效率复盘、桌面组件、多级提醒与 QQ 规则增强。保留可选的[局域网双向同步](docs/sync.md)。
-- **下一步**　优先在专用测试设备上覆盖安装并验证文件导出、恢复和局域网同步。继续按[日程验收表](docs/planning.md)测试锁屏和桌面组件，核对 [TF-001](KNOWN_ISSUES.md#tf-001) 的 iQOO 监听问题。
+- **当前进度**　3.5 手机可离线查看待同步数量、回收站及删除标记。3.4 同步时保留仍有效的选择，变动项重新核对，支持只看未选项。3.3 核对新旧版本、签名与文件校验值，确认后复查文件并创建快照。3.2 按当前空档、截止时间和历史专注推荐任务，显示理由，确认后填入计时器。3.1 增加普通冲突批量选择与复杂变更逐条核对。3.0 完成多日排程预览、动态排序、历史时长估算、批量确认和撤销、冲突空档建议及学习任务拆解。2.9 完成今日概览、周视图、跨日改期、四象限、五种主题色、七日趋势与小组件优化。2.8 已加入开机监听恢复、QQ 相对时间与分类、可选逾期提醒、恢复差异复查和日历优化。已实现手机[外部加密备份与重装引导](docs/backup.md)、电脑接收与下载、应用内[本地升级](docs/android.md)。保留智能日程、桌面组件、QQ 规则和可选的[局域网双向同步](docs/sync.md)。手机自动备份与自动同步分别设置，默认均关闭。
+- **下一步**　手机断网检查变更，配对后核对同步前后计数。双端复验 TF-006，提交两项选择前再次编辑其中一项。使用已运行 3.3 的测试机核对新版包，分别取消核对与系统安装。从 3.1 测试升级后检查跨午夜建议、暂停保护和窄屏计时。先在测试手机备份，从 3.0 同签名升级，按[同步说明](docs/sync.md)验证离线修改、删除和旧电脑兼容，按[排程及工作台验收](docs/planning.md)跨品牌复验预览、撤销、冲突调整和日历。随后在专用测试设备上继续测试并验证目录授权跨重启、Keystore、电脑接收与独立恢复、系统安装确认。继续按[日程验收表](docs/planning.md)测试锁屏和桌面组件，跨品牌对照亮屏、锁屏、撤权和重连，另核对 [TF-001](KNOWN_ISSUES.md#tf-001) 的 iQOO 监听问题。
+
+## 3.5 本地交接
+
+安卓 versionCode 16 与 3.4 签名一致，电脑 API 3.5.0。手机后台线程读取已有同步映射，按相同规则比较本机内容，不分配新标识。pytest 35 项、前端 35 项、两端构建、签名、JVM 和临时 SQLite、APK 界面和电脑 Edge 均通过。已测待同步分类、QQ 隔离、删除标记和同步归零。未安装或发布，待真机大库和真实局域网复验。
+
+## 3.4 本地交接
+
+安卓 versionCode 15 与 3.3 签名一致，电脑 API 3.4.0。已复现并修复 [TF-006](KNOWN_ISSUES.md#tf-006)，电脑整批未提交时返回所有当前冲突票据。pytest 35 项、前端 35 项、两端构建、签名、APK 页面和电脑 Edge 回归通过。临时数据验证重试仅重选变化项，未更改数据库或权限。未安装、发布或真机验证。
+
+## 3.3 本地交接
+
+安卓 versionCode 14 与 3.2 签名一致，电脑 API 3.3.0。构建产生同名 .apk.sha256 文件。pytest 34 项、前端 35 项、两端构建及 Edge 回归通过。JVM 用 APK 临时副本验证摘要、版本门槛、取消、文件改变、快照失败和重复确认。包名及签名检查沿用系统实现，原生对话框和安装器未真机测试。未变更数据库与权限，未安装或发布。
+
+## 3.2 本地交接
+
+安卓 versionCode 13 与 3.1 同签名，电脑 API 3.2.0。两端共用 [本地推荐](frontend/src/focusNow.ts)，不新增联网、权限或数据库字段。pytest 34 项、前端 35 项、两端构建、签名、Java 与临时 SQLite 升级恢复、APK 页面模拟及电脑 Edge 全部通过。修复侧栏样式遮挡开始按钮，复验填入、手动切换、暂停、重置和一分钟完成。未真机安装或发布。
+
+## 3.1 本地交接
+
+安卓 versionCode 12，包名 local.taskflow.mobile，与 3.0 签名一致。电脑 API 3.1.0。数据库、权限、网络地址与备份格式均未变。电脑[同步服务](app/services/sync.py)在替换项目标识之前比较规范化记录，冲突新增可选 ordinary 标记。安卓沿用原生透传，[同步面板](frontend/src/SyncPanel.vue)仅对普通任务修改填入未选项，旧电脑缺少标记时一律逐条核对。选择保留在当前面板，提交仍校验冲突票据。
+
+3.0 补测通过 pytest 34 项、前端 29 项及两端 Edge 回归，见 [TF-005](KNOWN_ISSUES.md#tf-005)。3.1 通过 pytest 34 项、前端 31 项、电脑生产构建、APK 构建与签名检查、电脑 Edge 和 APK 内置页面回归。新增两项排程确认和整批撤销、普通与删除冲突混合选择。Java 与临时 SQLite 验证备份恢复和 120 条虚构通知，跨端接口用回环 HTTPS。浏览器中的配对与冲突响应由测试桥模拟。未安装、推送或发布，未验证跨品牌真机、真实局域网、旧电脑实机或 PostgreSQL 并发。
+
+## 3.0 本地交接
+
+安卓 versionCode 11，包名 local.taskflow.mobile，与 2.9 的签名证书一致。手机数据库 5、电脑数据库 0006，未增加权限、同步字段或外部服务。两端使用[统一排程逻辑](frontend/src/autoplan.ts)和[预览面板](frontend/src/AutoPlan.vue)，在「今天 → 智能日程」进入。规则计算，不读取系统日历。编辑器未设置开始时间、时长或追加提醒时保留空排程，历史专注预测可用，手填时长优先。
+
+两端 POST /tasks/plan（电脑前缀 /api/v1）在事务内检查 1 至 35 项的归属、状态、原排程、截止时间、提醒偏移及跨日冲突。撤销交换前后快照，原有时段冲突也会阻止撤销。单项查找空档确认沿用普通任务修改。见[接口回归](tests/test_plan.py)、[算法测试](frontend/tests/autoplan.test.mjs)和[组件测试](frontend/tests/panels.test.mjs)。
+
+已通过 34 项 pytest、29 项前端测试、电脑端生产构建、APK 构建和签名验证、Java 与临时 SQLite 核心测试（含 120 条虚构 QQ 通知、监听生命周期及备份恢复）。两条浏览器回归均因 Edge 启动时 Crashpad 管道关闭而中断，已补测组件交互与服务端渲染。实际浏览器布局、跨品牌真机覆盖安装、局域网同步和 PostgreSQL 并发仍待验证。未推送或发布。
+
+## 2.9 本地交接
+
+安卓 versionCode 10，包名及签名与 2.8 一致，数据库仍为手机 5 和电脑 0006。未增加权限、联网行为或同步字段。[工作台](frontend/src/Workspace.vue)通过已有 patch 通道只写计划日，今天入口的日历显示全部非回收站任务。主题色保存在本机 tf-accent，桌面组件按系统夜间模式配色。
+
+前端 19 项、pytest 32 项通过。已构建电脑端和签名 APK。Java 与临时 SQLite 核心回归含 120 条虚构 QQ 通知、恢复和监听生命周期通过。[组件测试](frontend/tests/panels.test.mjs)覆盖跨年切周、仅更新计划日期、四象限和项目范围，Vue 服务端渲染核对今日概览与趋势文字。Edge 启动退出，另一浏览器无法连接本地预览。未完成桌面和 APK 浏览器界面测试，未验证真机、实际局域网或 PostgreSQL。下次重跑两条浏览器测试并检查真机窄屏、触控改期及小组件。
+
+## 2.8 本地交接
+
+手机 versionCode 9，包名不变，与 2.7.1 同签名。数据库 4 → 5 仅增加 visible_entries 索引，电脑仍为 0006。未添加权限、联网目标或大模型。前台备份失败按 1、2、4、8、15 分钟退避。逾期追加仅本机生效，默认关。[使用说明](docs/android.md)和[自动化回归](.github/workflows/check.yml)已更新。
+
+本轮通过 32 项 pytest、15 项前端测试、电脑生产构建和 APK 签名验证。临时 SQLite 与 Java 测试覆盖旧库升级、提醒、QQ 确认、120 条模拟通知、空库恢复。Vue 组件测试覆盖万条任务分组、恢复前数据变化和同步选择失效。Edge 启动失败，两端浏览器界面尚需重跑。未在 GitHub 运行工作流，未验证真机、实际局域网、耗电或 PostgreSQL。下一步优先在专用设备从 2.7.1 覆盖安装，并按路线图复验。不要用旧版直接打开版本 5 数据库。
+
+**2.7 恢复复验**　[解除配对后的独立恢复测试](tests/test_sync.py)已通过。手机 Java 生成加密副本，经进程内 FastAPI 网关存入空账号，撤销配对后下载，用 Node 24 运行前端解密代码，再向空工作空间合并。首次写入 3 条，重复导入写入 0 条，项目与专注关联、中文任务、子任务和日程均保留。pytest 31 项、前端单测 9 项全部通过。仅使用临时 SQLite 与虚构数据。本轮未重新打包或运行 Edge，未检测到可用的安卓测试设备，真机和实际局域网验收仍待完成。
+
+## 2.7.1 安卓后台诊断
+
+[监听服务](android/mobile/src/Listener.java)在本机读取品牌、制造商和系统电源状态，仅在进程内记录最近的监听断开回调时间。[设置指引](frontend/src/device.ts)优先匹配品牌，再匹配制造商，未识别时提供通用提示。未新增权限、网络传输或数据库字段，未改变监听重连策略。
+
+本地 APK versionCode 8，与 2.7 同签名。电脑端构建、11 项前端单测、Java 监听生命周期、临时 SQLite、120 条模拟通知和空库恢复通过。临时 Vue 自定义渲染器检查了连接、超时、应用信息按钮、重连和撤权。Edge 启动时 Crashpad 管道关闭，未完成 APK 页面与电脑端浏览器冒烟。下次重跑下方两条 Node 界面测试，再在多品牌真机验证。未重跑后端 pytest，未验证真机或实际局域网。
+
+## 2.7 备份与本地升级
+
+[自动备份设置](frontend/src/AutoBackup.vue)由前台维护任务触发。[安卓备份管理](android/mobile/src/AutoBackup.java)使用系统密钥保护备份密码，每个目标独立记录成功时间。文件由 [PortableBackup](android/mobile/src/PortableBackup.java) 生成，沿用 TFB1。目录由用户授权，若选云盘，上传由其文件提供方执行。配对电脑仅接收密文，通过[设备网关](app/api/v1/sync.py)存入现有备份表，按账号单独保留最近 7 份。手机数据库仍为 4，电脑仍为 0006。
+
+[文件选择](android/mobile/src/BackupFiles.java)与[安装包校验](android/mobile/src/UpdateFile.java)只处理用户主动选择的文件。新加的 REQUEST_INSTALL_PACKAGES 用于请求系统安装同包名、同签名且版本更高的本地 APK。当前没有在线检查更新或静默安装。
 
 ## 2.6 日程
 
@@ -20,7 +76,7 @@
 | 电脑端 `start.cmd` | [run_local.py](run_local.py) 启动本机服务，浏览器通过 `/api/v1` 访问 [FastAPI](app/main.py) | 本地启动器使用 `.local/` 下的 SQLite，服务器部署可配置 PostgreSQL |
 | 通知助手 | [Windows 脚本](desktop/qq.ps1) 或 [旧安卓助手](android/src/Listener.java) 将通知交给电脑端处理。安卓助手需电脑运行 `start-phone.cmd` | 任务写入电脑端对应账号。助手不承担双向同步 |
 
-独立版使用固定的本机身份 `owner_id=1`，没有真实账号登录。项目、任务、专注记录、QQ 配置与建议存入 `entries`，通知去重使用 `qq_seen`。主题和进行中的专注计时保存在 WebView 本地存储。[数据库版本](android/mobile/src/Database.java) 为 4，使用 `backups` 和 `backup_parts` 保存分块快照，`sync_map` 保存跨端标识和版本摘要。卸载或清除应用数据可能导致记录丢失。
+独立版使用固定的本机身份 `owner_id=1`，没有真实账号登录。项目、任务、专注记录、QQ 配置与建议存入 `entries`，通知去重使用 `qq_seen`。主题和进行中的专注计时保存在 WebView 本地存储。[数据库版本](android/mobile/src/Database.java) 为 5，使用 `backups` 和 `backup_parts` 保存分块快照，`sync_map` 保存跨端标识和版本摘要。卸载或清除应用数据可能导致记录丢失。
 
 ## 数据安全中心
 
@@ -28,7 +84,7 @@
 
 ## 跨端同步
 
-电脑使用 `start-phone.cmd`，启动器自动执行 [0004 同步迁移](alembic/versions/0004_sync.py)、[0005 备份迁移](alembic/versions/0005_backups.py) 和 [0006 日程迁移](alembic/versions/0006_schedule.py)。[配对与授权](app/api/v1/sync.py) 区分电脑登录用户和独立版设备，局域网 8766 仅提供设备接口。手机[网络模块](android/mobile/src/SyncPeer.java) 校验配对 IP 和证书，[同步控制](android/mobile/src/WorkspaceSync.java) 在后台线程执行网络操作，WebView 不直接联网。
+电脑使用 `start-phone.cmd`，启动器自动执行 [0004 同步迁移](alembic/versions/0004_sync.py) 和 [0005 备份迁移](alembic/versions/0005_backups.py)。[配对与授权](app/api/v1/sync.py) 区分电脑登录用户和独立版设备，局域网 8766 仅提供设备接口。手机[网络模块](android/mobile/src/SyncPeer.java) 校验配对 IP 和证书，[同步控制](android/mobile/src/WorkspaceSync.java) 在后台线程执行网络操作，WebView 不直接联网。
 
 [手机本地映射](android/mobile/src/SyncData.java) 与[电脑合并逻辑](app/services/sync.py) 使用稳定标识同步项目、任务、回收站及专注历史。QQ 名单和建议留在本机，已生成的任务含来源备注，会参与同步。冲突在[同步面板](frontend/src/SyncPanel.vue) 逐条选择。断开后保留数据及原账号关联，防止换号误传。
 
@@ -43,7 +99,9 @@
 
 ## 验证与交接
 
-**2.5 与 2.6 合并记录**　两个版本原为连续开发的本地改动，没有单独的历史提交。本分支以 2.4 为基线整理，保留 0005 和 0006 两步数据库迁移。推送前重新构建并逐项比对原 2.6 APK 的 11 个内部文件，内容全部一致。重新执行的 29 项后端测试、9 项前端单测、电脑端构建、安卓核心与 120 条虚构通知回归均通过。本次未重跑浏览器界面测试，未做真机验收。
+**合并推送**　基于 2.4 的 `5a5789e`，在独立工作树整理 2.5 与 2.6，合并为 [d66c8b5](https://github.com/QQW-wang/TaskFlow/commit/d66c8b58015f8f615d9788807a5f6cd0d748c5ca)。重建产物与原 2.6 APK 的 11 个内部文件逐项一致，29 项后端测试、9 项前端单测、电脑构建和安卓核心回归均通过。未改动 main。后续整理 2.7 时以 release/v2.6 为比较基线，保留本地未提交的增量。
+
+**2.7 交接**　手机和电脑均已构建，APK 的 versionCode 为 7，签名与 2.6 一致。pytest 30 项、前端单测 9 项、手机 Java 与临时 SQLite、120 条虚构通知、APK 内置页面和电脑端 Edge 冒烟均通过。已验证 Java 自动备份格式与页面解密兼容、空库恢复及重复导入、升级快照、配对 HTTPS 回环提交、账号隔离与副本保留、电脑端解密预览和下载。测试使用临时库和合成数据，未操作真实用户数据。安卓授权、目录、安装器和自动备份状态由界面测试模拟。未验收真机、实际云盘、实际局域网及 PostgreSQL。
 
 在仓库根目录执行，先按 [README](README.md) 或 [安卓构建说明](docs/android.md) 准备依赖。
 
@@ -62,3 +120,5 @@
 **上轮交接**　2.4 已构建并核对与 2.3.1 同签名。pytest 23 项、前端单测 3 项、电脑端构建与 Edge 冒烟、APK 内置页面与 120 条通知模拟均通过。包括[手机 Java 与电脑 FastAPI 往返及 HTTPS 回环](tests/test_sync.py)、[电脑升级](tests/test_sync_upgrade.py)、安卓 v1/v2 数据保留及[监听撤权与延迟回调](android/mobile/test/ListenerLinkTest.java)。仅使用临时库和虚构数据，未操作真实用户数据库，未测试真机、实际局域网或 PostgreSQL。恢复工作时保留未提交文件，先按[同步说明](docs/sync.md)做现场验收。
 
 **2.5 交接**　2.5 安装包与 2.4 同签名。pytest 27 项、前端单测 5 项、电脑端构建和 Edge 冒烟、手机 APK 内置页面与 120 条 QQ 模拟通知均通过。覆盖 v3 手机与 0004 电脑数据库升级、两端归档往返、错误密码、文件篡改、备份写入失败回滚及 [TF-003](KNOWN_ISSUES.md#tf-003)。测试仅使用临时库和虚构数据，安卓文件选择器由测试接口模拟。仍需按[真机清单](docs/backup.md)验收。
+
+**2.4 推送**　已从独立工作树还原并推送 [release/v2.4](https://github.com/QQW-wang/TaskFlow/tree/release/v2.4)，远端已核对为 [5a5789e](https://github.com/QQW-wang/TaskFlow/commit/5a5789e47b85066f5c571c91c7783f5b79f637af)。重建包的程序、清单、资源和内置页面与原 2.4 APK 一致，23 项 pytest、3 项前端单测和移动核心回归通过。

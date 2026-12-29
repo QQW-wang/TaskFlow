@@ -151,15 +151,30 @@ def plan(exchange, values):
         revision = digest(remote) if remote is not None else None
         if revision != change.base:
             # A lost response may cause an identical upload. Compare normalized data.
-            if data == decode(change.model_copy(update={"value": remote})):
+            current = decode(change.model_copy(update={"value": remote}))
+            if data == current:
                 continue
             ticket = digest([key, change.base, change.value, revision])
             choice = exchange.choices.get(ticket)
             if choice == "pc":
                 continue
             if choice != "phone":
+                # Compare canonical values before replacing project IDs with display names.
+                ordinary = (
+                    change.kind == "task"
+                    and data is not None
+                    and current is not None
+                    and not data["deleted_at"]
+                    and not current["deleted_at"]
+                    and all(
+                        data[k] == current[k]
+                        for k in data
+                        if k not in {"title", "description", "priority", "tags"}
+                    )
+                )
                 conflicts.append(
                     dict(
+                        ordinary=ordinary,
                         ticket=ticket,
                         kind=change.kind,
                         phone=preview(change.value, True),
@@ -257,6 +272,10 @@ async def exchange_workspace(db, link, exchange):
     rows, values = await snapshot(db, link.owner_id)
     writes, conflicts = plan(exchange, values)
     if conflicts:
+        # Nothing is committed on this path. Return every current ticket so
+        # a client can retain choices that are still valid for the next retry.
+        if exchange.choices:
+            _, conflicts = plan(exchange.model_copy(update={"choices": {}}), values)
         return {"conflicts": conflicts}
     if writes:
         if any(key in rows for key in writes):

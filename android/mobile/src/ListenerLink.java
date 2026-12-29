@@ -24,6 +24,7 @@ final class ListenerLink {
     }
 
     synchronized void created(Object service) {
+        if (service != owner && phase.equals("connected")) phase = "idle";
         owner = service;
         stage = "created";
     }

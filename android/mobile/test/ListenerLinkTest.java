@@ -136,7 +136,20 @@ public final class ListenerLinkTest implements ListenerLink.Platform {
         assert requests == 2 && resets == 0 && timeouts.isEmpty();
     }
 
+    void replacementWithoutDestroy() {
+        Object old = new Object(), current = new Object();
+        link.created(old);
+        link.connected(old);
+        link.created(current);
+        link.connected(old);
+        assert !link.phase().equals("connected");
+        assert !link.lost(old, true);
+        link.connected(current);
+        assert link.phase().equals("connected");
+    }
+
     public static void main(String[] args) {
+        new ListenerLinkTest().replacementWithoutDestroy();
         new ListenerLinkTest().run();
         new ListenerLinkTest().revokeDuringRepair();
         new ListenerLinkTest().reconnectAfterTimeout();

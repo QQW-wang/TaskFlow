@@ -2,23 +2,23 @@
     android:orientation="vertical" android:background="@drawable/panel" android:padding="10dp"
     android:layout_width="match_parent" android:layout_height="match_parent">
     <LinearLayout android:layout_width="match_parent" android:layout_height="38dp" android:orientation="horizontal">
-    <TextView android:id="@+id/today" android:text="今日任务" android:textSize="14sp"
-        android:textStyle="bold" android:textColor="#5144B8" android:gravity="center_vertical"
+    <TextView android:id="@+id/today" android:maxLines="1" android:ellipsize="end" android:text="今日任务" android:textSize="14sp"
+        android:textStyle="bold" android:textColor="@color/widget_title" android:gravity="center_vertical"
         android:layout_width="0dp" android:layout_weight="1.7" android:layout_height="match_parent"/>
     <TextView android:id="@+id/focus" android:text="专注" android:textSize="14sp"
-        android:textStyle="bold" android:textColor="#5144B8" android:gravity="center"
+        android:textStyle="bold" android:textColor="@color/widget_title" android:gravity="center"
         android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"/>
     <TextView android:id="@+id/add" android:text="＋ 新建" android:textSize="14sp"
-        android:textStyle="bold" android:textColor="#5144B8" android:gravity="center"
+        android:textStyle="bold" android:textColor="@color/widget_title" android:gravity="center"
         android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"/>
     </LinearLayout>
     <TextView android:id="@+id/entry0" android:layout_width="match_parent" android:layout_height="0dp"
         android:layout_weight="1" android:maxLines="1" android:ellipsize="end" android:gravity="center_vertical"
-        android:textSize="14sp" android:textColor="#232541" />
+        android:textSize="14sp" android:textColor="@color/widget_text" />
     <TextView android:id="@+id/entry1" android:layout_width="match_parent" android:layout_height="0dp"
         android:layout_weight="1" android:maxLines="1" android:ellipsize="end" android:gravity="center_vertical"
-        android:textSize="14sp" android:textColor="#232541" />
+        android:textSize="14sp" android:textColor="@color/widget_text" />
     <TextView android:id="@+id/entry2" android:layout_width="match_parent" android:layout_height="0dp"
         android:layout_weight="1" android:maxLines="1" android:ellipsize="end" android:gravity="center_vertical"
-        android:textSize="14sp" android:textColor="#232541" />
+        android:textSize="14sp" android:textColor="@color/widget_text" />
 </LinearLayout>

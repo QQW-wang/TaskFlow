@@ -1,5 +1,5 @@
 """TaskFlow inbox. The Windows credential may only obtain filters and submit events."""
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from hashlib import sha256
 import json
 import secrets
@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from app.api.deps import CurrentUser, DbSession
 from app.models import QQLink, Suggestion, Task, User
 from app.models.inbox import QQDevice
-from app.services.qq import extract, split_drafts, CHINA
+from app.services.qq import category, extract, split_drafts, CHINA
 
 router = APIRouter(prefix="/qq", tags=["QQ 智能收件箱"])
 devices = APIRouter(prefix="/qq", tags=["设备同步"])
@@ -43,6 +43,8 @@ class Decision(BaseModel):
     ] | None = None
     priority: Literal["low", "medium", "high"] | None = None
     due_date: AwareDatetime | None = None
+    planned_date: date | None = None
+    reminder_minutes: int | None = Field(None, strict=True, ge=0, le=10080)
     repeat_rule: Literal["daily", "weekly"] | None = None
 
 
@@ -157,7 +159,8 @@ def make_task(row):
         due_date=datetime.fromisoformat(draft["due_date"]).astimezone(timezone.utc)
         if draft["due_date"]
         else None,
-        tags=["QQ"],
+        reminder_minutes=draft.get("reminder_minutes"),
+        tags=[tag for tag in ("QQ", category(draft["title"])) if tag],
         repeat_rule=draft.get("repeat_rule"),
         description="来自 QQ · " + row.source,
     )
@@ -279,8 +282,14 @@ async def decide(item_id: int, data: Decision, db: DbSession, user: CurrentUser)
                 draft["planned_date"] = (
                     data.due_date.astimezone(CHINA).date().isoformat()
                 )
+        if "planned_date" in data.model_fields_set:
+            draft["planned_date"] = data.planned_date.isoformat() if data.planned_date else None
+            if not draft["planned_date"]:
+                draft["repeat_rule"] = None
         if "repeat_rule" in data.model_fields_set:
             draft["repeat_rule"] = data.repeat_rule if draft["planned_date"] else None
+        draft["category"] = category(draft["title"])
+        draft["reminder_minutes"] = data.reminder_minutes if draft["due_date"] else None
         row.draft = draft
         await attach(db, row)
     await db.commit()

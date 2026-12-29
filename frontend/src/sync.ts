@@ -3,12 +3,24 @@ import { api, mobile, getVersion } from './data'
 
 type Version = Record<string, unknown> | null
 export type Conflict = {
+  ordinary?: boolean
   ticket: string
   kind: 'project' | 'focus' | 'task'
   phone: Version
   pc: Version
 }
 export type SyncState = {
+  inspecting?: boolean
+  pending?: {
+    added: number
+    edited: number
+    removed: number
+    trash: number
+    task: number
+    project: number
+    focus: number
+    checked: number
+  }
   paired: boolean
   enabled?: boolean
   inviting?: boolean
@@ -47,7 +59,7 @@ export function useWorkspaceSync(reload: () => Promise<void>, warn: (text: strin
       await reload()
     }
     if (!mobile) return
-    if (!info.busy && before?.busy) {
+    if (!info.busy && before?.busy && !before.inspecting) {
       failures = info.retryable ? Math.min(failures + 1, 6) : 0
       if (failures) next = Date.now() + Math.min(300000, 15000 * 2 ** (failures - 1))
     }

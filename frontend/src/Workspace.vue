@@ -4,6 +4,8 @@ import {
   List,
   Columns3,
   CalendarDays,
+  Grid2X2,
+  CalendarClock,
   Search,
   Plus,
   Check,
@@ -29,11 +31,14 @@ import {
   states,
   type Project,
   type Task,
+  type Session,
   type State,
 } from './data'
 import Scenery from './Scenery.vue'
 const props = defineProps<{
   tasks: Task[]
+  allTasks?: Task[]
+  sessions?: Session[]
   projects: Project[]
   now: number
   loading: boolean
@@ -54,6 +59,7 @@ const modes = [
   { icon: List, name: '列表' },
   { icon: Columns3, name: '看板' },
   { icon: CalendarDays, name: '日历' },
+  { icon: Grid2X2, name: '四象限' },
 ]
 const mode = ref(0),
   quick = ref(''),
@@ -66,19 +72,43 @@ const mode = ref(0),
 const today = computed(() => day(props.now)),
   trash = computed(() => props.view === '回收站')
 const done = computed(() => props.tasks.filter((t) => t.status === 'done').length)
-const options = computed(() => [...new Set(props.tasks.flatMap((t) => t.tags))])
+const isToday = computed(() => props.view === '今天' && !props.project)
+const scope = computed(() =>
+  mode.value === 2 && isToday.value && props.allTasks ? props.allTasks : props.tasks,
+)
+const options = computed(() => [...new Set(scope.value.flatMap((t) => t.tags))])
+const focusMinutes = computed(() =>
+  (props.sessions ?? []).reduce(
+    (sum, s) => (day(s.finished_at) === today.value ? sum + s.minutes : sum),
+    0,
+  ),
+)
+const open = computed(() => props.tasks.filter((t) => t.status !== 'done'))
+const overdue = computed(() => open.value.filter(late).length)
+const nextEvent = computed(() => {
+  let next: { task: Task; time: string; kind: string } | undefined
+  const current = local(new Date(props.now).toISOString()).slice(11)
+  for (const task of open.value) {
+    const events = [
+      [task.planned_date === today.value ? task.schedule?.start : null, '开始'],
+      [task.due_date && due(task) === today.value ? local(task.due_date).slice(11) : null, '截止'],
+    ] as const
+    for (const [time, kind] of events)
+      if (time && time >= current && (!next || time < next.time)) next = { task, time, kind }
+  }
+  return next
+})
 const rank = (t: Task) => t.sort_order || -t.id
+const query = computed(() => search.value.trim().toLowerCase())
 const filtered = computed(() =>
-  props.tasks
+  scope.value
     .filter(
       (t) =>
         (!priority.value || priority.value === t.priority) &&
         (!status.value || status.value === t.status) &&
         (!tag.value || t.tags.includes(tag.value)) &&
-        [t.title, t.description, ...t.tags]
-          .join(' ')
-          .toLowerCase()
-          .includes(search.value.trim().toLowerCase()),
+        (!query.value ||
+          [t.title, t.description, ...t.tags].join(' ').toLowerCase().includes(query.value)),
     )
     .sort((a, b) => rank(a) - rank(b) || b.id - a.id),
 )
@@ -107,11 +137,13 @@ async function add() {
   const d = draft.value
   if (!d.title || busy.value) return
   const plan =
-    props.view === '今天'
-      ? today.value
-      : ['明天', '未来七天'].includes(props.view)
-        ? day(props.now, 1)
-        : null
+    mode.value === 2
+      ? cursor.value
+      : props.view === '今天'
+        ? today.value
+        : ['明天', '未来七天'].includes(props.view)
+          ? day(props.now, 1)
+          : null
   const data = { ...d, planned_date: d.planned_date || plan, project_id: props.project }
   if (d.title !== quick.value.trim()) {
     emit('edit', data)
@@ -129,15 +161,74 @@ async function add() {
     busy.value = false
   }
 }
-const month = ref(new Date(props.now).getMonth()),
-  year = new Date(props.now).getFullYear()
-const first = computed(() => new Date(year, month.value, 1))
-const days = computed(() =>
-  Array.from({ length: 42 }, (_, i) => {
+const weekly = ref(false)
+const cursor = ref(day(props.now))
+const moving = ref<number | null>(null)
+const first = computed(() => {
+  const date = new Date(cursor.value + 'T12:00:00')
+  if (!weekly.value) date.setDate(1)
+  return date
+})
+function shift(amount: number) {
+  const date = new Date(first.value)
+  if (weekly.value) date.setDate(date.getDate() + 7 * amount)
+  else date.setMonth(date.getMonth() + amount)
+  cursor.value = day(date)
+}
+function selectDay(date: string) {
+  const task = filtered.value.find((t) => t.id === moving.value && t.status !== 'done')
+  moving.value = null
+  cursor.value = date
+  if (task && date !== task.planned_date) emit('patch', task, { planned_date: date })
+}
+function dropDay(date: string) {
+  if (!drag || drag.status === 'done') return
+  moving.value = drag.id
+  drag = undefined
+  selectDay(date)
+}
+function showMode(index: number) {
+  moving.value = null
+  mode.value = index
+}
+const quadrants = computed(() => {
+  const boxes = ['重要且紧急', '重要不紧急', '紧急不重要', '不紧急不重要'].map((name) => ({
+    name,
+    items: [] as Task[],
+  }))
+  for (const t of filtered.value) {
+    if (t.status === 'done') continue
+    const urgent = t.due_date && due(t) <= today.value
+    boxes[(t.priority === 'high' ? 0 : 2) + (urgent ? 0 : 1)].items.push(t)
+  }
+  return boxes
+})
+const days = computed(() => {
+  const buckets = new Map<string, Task[]>()
+  const cells = Array.from({ length: weekly.value ? 7 : 42 }, (_, i) => {
     const date = day(first.value, i - ((first.value.getDay() + 6) % 7))
-    return { date, items: filtered.value.filter((t) => t.planned_date === date || due(t) === date) }
-  }),
-)
+    const items: Task[] = []
+    buckets.set(date, items)
+    return { date, items }
+  })
+  for (const task of filtered.value) {
+    const deadline = due(task)
+    if (task.planned_date) buckets.get(task.planned_date)?.push(task)
+    if (deadline && deadline !== task.planned_date) buckets.get(deadline)?.push(task)
+  }
+  return cells
+})
+const agenda = computed(() => {
+  const selected = days.value.find((d) => d.date === cursor.value)
+  return (selected?.items ?? [])
+    .map((t) => {
+      const planned = t.planned_date === cursor.value
+      const deadline = t.due_date && due(t) === cursor.value ? local(t.due_date).slice(11) : ''
+      const time = planned ? t.schedule?.start : null
+      return { t, time: time || deadline || '', planned, deadline }
+    })
+    .sort((a, b) => (a.time || '99').localeCompare(b.time || '99'))
+})
 function statusChange(t: Task, status: State) {
   emit('patch', t, { status })
 }
@@ -190,10 +281,36 @@ const displayDate = (iso: string) =>
         <small v-else>共 {{ tasks.length }} 项 · 可随时恢复</small>
       </div>
     </div>
+    <section v-if="isToday" class="pulse" :class="{ quiet: !nextEvent }" aria-label="今日概览">
+      <div>
+        <small>待处理</small>
+        <b>{{ open.length }}</b>
+      </div>
+      <div>
+        <small>已逾期</small>
+        <b :class="{ danger: overdue }">{{ overdue }}</b>
+      </div>
+      <div>
+        <small>专注分钟</small>
+        <b>{{ focusMinutes }}</b>
+      </div>
+      <button v-if="nextEvent" @click="emit('edit', nextEvent.task)">
+        <CalendarClock />
+        <span>
+          <small>下一项 · {{ nextEvent.time }} {{ nextEvent.kind }}</small>
+          <strong>{{ nextEvent.task.title }}</strong>
+        </span>
+        <ChevronRight />
+      </button>
+    </section>
     <slot />
     <div class="bar">
       <div v-if="!trash" class="modes">
-        <button v-for="(m, i) in modes" :aria-pressed="mode === i" @click="mode = i">
+        <button
+          v-for="(m, i) in view === '已完成' ? modes.slice(0, 3) : modes"
+          :aria-pressed="mode === i"
+          @click="showMode(i)"
+        >
           <component :is="m.icon" />
           {{ m.name }}
         </button>
@@ -238,44 +355,156 @@ const displayDate = (iso: string) =>
         <ArrowRight />
       </button>
     </form>
-    <template v-if="mode === 2">
+    <section v-if="mode === 2" class="datebook enter">
       <header>
-        <h2>{{ first.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long' }) }}</h2>
-        <button aria-label="上月" @click="month--"><ChevronLeft /></button>
-        <button @click="month = new Date(now).getMonth()">本月</button>
-        <button aria-label="下月" @click="month++"><ChevronRight /></button>
+        <h2 v-if="weekly">{{ days[0].date.slice(5) }} 至 {{ days[6].date.slice(5) }}</h2>
+        <h2 v-else>{{ first.getFullYear() }}年{{ first.getMonth() + 1 }}月</h2>
+        <div class="modes">
+          <button :aria-pressed="!weekly" @click="weekly = false">月视图</button>
+          <button :aria-pressed="weekly" @click="weekly = true">周视图</button>
+        </div>
       </header>
-      <p>显示当前清单的计划日和截止日</p>
-      <div class="calendar">
+      <header>
+        <small>{{ isToday ? '全部任务' : title }} · 计划和截止</small>
+        <div class="inline">
+          <button :aria-label="weekly ? '上周' : '上月'" @click="shift(-1)"><ChevronLeft /></button>
+          <button @click="cursor = today">{{ weekly ? '本周' : '本月' }}</button>
+          <button :aria-label="weekly ? '下周' : '下月'" @click="shift(1)"><ChevronRight /></button>
+        </div>
+      </header>
+      <div v-if="moving !== null" class="move-tip" role="status">
+        点选新的计划日，截止时间不变
+        <button @click="moving = null">取消改期</button>
+      </div>
+      <div class="calendar" :class="{ weekly }">
         <b v-for="d in '一二三四五六日'">{{ d }}</b>
         <section
           v-for="d in days"
+          :key="d.date"
           :class="{
-            selected: d.date === today,
-            other: d.date.slice(0, 7) !== day(first).slice(0, 7),
+            selected: d.date === cursor,
+            other: !weekly && d.date.slice(0, 7) !== day(first).slice(0, 7),
           }"
+          @dragover.prevent
+          @drop.prevent="dropDay(d.date)"
         >
-          <button @click="emit('edit', { planned_date: d.date })" :aria-label="'新建 ' + d.date">
-            {{ Number(d.date.slice(-2)) }}
-          </button>
           <button
-            v-for="t in d.items"
-            :class="{ strike: t.status === 'done' }"
-            @click="emit('edit', t)"
-            :title="t.title"
+            class="daypick"
+            :aria-label="d.date + ' · ' + d.items.length + ' 项'"
+            :aria-current="d.date === today ? 'date' : undefined"
+            :aria-pressed="cursor === d.date"
+            @click="selectDay(d.date)"
           >
-            {{ due(t) === d.date ? '截 · ' : '' }}{{ t.title }}
+            <span>{{ Number(d.date.slice(-2)) }}</span>
+            <small v-if="d.items.length">{{ d.items.length }}</small>
           </button>
+          <template v-if="!weekly">
+            <button
+              class="event"
+              v-for="t in d.items.slice(0, 2)"
+              :key="t.id"
+              :draggable="t.status !== 'done'"
+              @dragstart="start($event, t)"
+              @dragend="drag = undefined"
+              :class="{ strike: t.status === 'done' }"
+              :title="t.title"
+              @click="moving !== null ? selectDay(d.date) : emit('edit', t)"
+            >
+              {{ due(t) === d.date ? '截 · ' : '' }}{{ t.title }}
+            </button>
+          </template>
         </section>
       </div>
-      <p v-if="filtered.some((t) => !t.planned_date && !t.due_date)">未安排日期</p>
-      <button
-        v-for="t in filtered.filter((t) => !t.planned_date && !t.due_date)"
-        @click="emit('edit', t)"
+      <header>
+        <h3>{{ cursor.replaceAll('-', ' / ') }} · {{ agenda.length }} 项</h3>
+        <button
+          class="accent"
+          @click="emit('edit', { planned_date: cursor })"
+          :disabled="moving !== null"
+          :aria-label="'新建 ' + cursor"
+        >
+          <Plus />
+          新建任务
+        </button>
+      </header>
+      <p v-if="!agenda.length">这一天没有安排</p>
+      <article
+        class="agenda-row"
+        v-for="row in agenda"
+        :key="row.t.id"
+        :draggable="row.t.status !== 'done'"
+        @dragstart="start($event, row.t)"
+        @dragend="drag = undefined"
       >
-        {{ t.title }}
-      </button>
-    </template>
+        <button class="detail" @click="emit('edit', row.t)">
+          <b>{{ row.time || '全天' }}</b>
+          <span>
+            <strong :class="{ strike: row.t.status === 'done' }">{{ row.t.title }}</strong>
+            <small>
+              {{ row.planned ? '计划' : '' }}{{ row.planned && row.deadline ? ' · ' : ''
+              }}{{ row.deadline ? row.deadline + ' 截止' : '' }}
+            </small>
+          </span>
+        </button>
+        <button
+          v-if="row.t.status !== 'done'"
+          :aria-pressed="moving === row.t.id"
+          @click="moving = moving === row.t.id ? null : row.t.id"
+        >
+          {{ moving === row.t.id ? '取消' : '改期' }}
+        </button>
+      </article>
+      <details v-if="filtered.some((t) => !t.planned_date && !t.due_date)">
+        <summary>未安排日期</summary>
+        <article
+          class="agenda-row"
+          v-for="t in filtered.filter((t) => !t.planned_date && !t.due_date)"
+          :key="t.id"
+        >
+          <button class="detail" @click="emit('edit', t)">{{ t.title }}</button>
+          <button
+            v-if="t.status !== 'done'"
+            class="accent"
+            @click="emit('patch', t, { planned_date: cursor })"
+          >
+            安排到 {{ cursor.slice(5) }}
+          </button>
+        </article>
+      </details>
+    </section>
+    <section v-else-if="mode === 3" class="enter">
+      <p class="logic">仅显示未完成任务。高优先级为重要，今天或更早截止为紧急。</p>
+      <div class="quadrants">
+        <article v-for="box in quadrants" :key="box.name">
+          <h3>
+            {{ box.name }}
+            <small>{{ box.items.length }}</small>
+          </h3>
+          <small v-if="!box.items.length">暂无任务</small>
+          <div v-for="t in box.items" :key="t.id">
+            <button
+              class="round"
+              :aria-label="'完成' + t.title"
+              @click="statusChange(t, 'done')"
+            ></button>
+            <button class="detail" @click="emit('edit', t)">
+              <span>
+                <strong>{{ t.title }}</strong>
+                <small :class="{ danger: late(t) }">
+                  {{
+                    t.due_date
+                      ? displayDate(t.due_date) + ' 截止'
+                      : t.planned_date
+                        ? '计划 ' + t.planned_date.slice(5)
+                        : '未排期'
+                  }}
+                </small>
+              </span>
+            </button>
+          </div>
+        </article>
+      </div>
+    </section>
     <div v-else-if="!filtered.length" class="empty">
       <Inbox />
       <h2>
@@ -299,7 +528,7 @@ const displayDate = (iso: string) =>
         创建任务
       </button>
     </div>
-    <div v-else :class="{ board: mode === 1 }">
+    <div v-else class="enter" :key="mode" :class="{ board: mode === 1 }">
       <section
         class="group"
         v-for="g in groups"

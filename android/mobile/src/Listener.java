@@ -70,9 +70,10 @@ public final class Listener extends NotificationListenerService {
 
     static String status(Context context) {
         try {
-            String device = (Build.BRAND + " " + Build.MANUFACTURER).toLowerCase(java.util.Locale.ROOT);
             JSONObject result = new JSONObject()
-                .put("vivo", device.contains("vivo") || device.contains("iqoo"))
+                .put("brand", Build.BRAND).put("manufacturer", Build.MANUFACTURER)
+                .put("lastDisconnect", context.getSharedPreferences("listener", Context.MODE_PRIVATE)
+                    .getLong("lastDisconnect", 0))
                 .put("android", Build.VERSION.RELEASE);
             boolean access = authorized(context);
             synchronized (link) {
@@ -83,6 +84,13 @@ public final class Listener extends NotificationListenerService {
             try {
                 result.put("restricted", context.getSystemService(ActivityManager.class).isBackgroundRestricted());
             } catch (RuntimeException ignored) { /* Some vendors don't expose this check. */ }
+
+            try {
+                result.put("powerSave", context.getSystemService(PowerManager.class).isPowerSaveMode());
+            } catch (RuntimeException ignored) { /* Optional diagnostic. */ }
+            try {
+                result.put("exempt", context.getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(context.getPackageName()));
+            } catch (RuntimeException ignored) { /* Keep the listener status available. */ }
             synchronized (Listener.class) {
                 return result.put("result", lastResult).put("time", lastTime).toString();
             }
@@ -120,14 +128,19 @@ public final class Listener extends NotificationListenerService {
 
     private void lost(boolean destroyed) {
         if (!link.lost(this, destroyed)) return;
+        long lastDisconnect = System.currentTimeMillis();
         getSharedPreferences("listener", MODE_PRIVATE).edit()
-            .putLong("disconnected", System.currentTimeMillis()).apply();
+            .putLong("lastDisconnect", lastDisconnect).putLong("disconnected", lastDisconnect).apply();
         Context app = getApplicationContext();
+        recover(app);
+    }
+
+    static void recover(Context app) {
         connect(app, false);
         Handler retry = new Handler(Looper.getMainLooper());
         for (long delay : new long[]{20000L, 60000L}) {
             retry.postDelayed(() -> {
-                if (link.phase().equals("timeout") && !link.repairing()) connect(app, false);
+                retry(app);
             }, delay);
         }
     }
@@ -195,12 +208,13 @@ public final class Listener extends NotificationListenerService {
         if ((post.getNotification().flags & Notification.FLAG_ONGOING_EVENT) != 0) return;
         worker.execute(() -> {
             try {
+                if (!authorized(this)) return;
                 Capture batch = header(post);
                 if (batch != null) {
                     String result = Database.open(this).transaction(store ->
                         batch.process(store, allowed -> readBody(post.getNotification().extras, allowed)));
                     report(result);
-                    if (batch.createdTasks > 0) TodayWidget.refresh(this);
+                    if (batch.createdTasks > 0) Alarm.refresh(this);
                 }
             } catch (Exception ignored) {
                 // Only expose the outcome. Never log the notification or sender.

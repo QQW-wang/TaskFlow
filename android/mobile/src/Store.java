@@ -23,13 +23,19 @@ final class Store {
         db.exec("CREATE TABLE entries (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, " +
             "body TEXT NOT NULL, state TEXT NOT NULL, fingerprint TEXT UNIQUE)");
         db.exec("CREATE INDEX by_kind ON entries(kind, state, id)");
+        indexVisible(db);
+    }
+
+    private static void indexVisible(Sql db) {
+        db.exec("CREATE INDEX IF NOT EXISTS visible_entries ON entries(kind,id) WHERE state!='ignored'");
     }
 
     static void upgrade(Sql db, int from) {
-        if (from < 1 || from > 3) throw new IllegalStateException("Unsupported database version");
+        if (from < 1 || from > 4) throw new IllegalStateException("Unsupported database version");
         if (from == 1) createSeen(db);
         if (from < 3) SyncData.create(db);
-        Backup.create(db);
+        if (from < 4) Backup.create(db);
+        indexVisible(db);
     }
 
     final Sql db;
@@ -105,6 +111,7 @@ final class Store {
         String route = method + " " + path;
         switch (route) {
             case "GET /tasks": return list("task");
+            case "POST /tasks/plan": return Tasks.plan(this, body.getJSONArray("changes"));
             case "POST /tasks": return Tasks.write(this, null, body);
             case "GET /projects": return list("project");
             case "POST /projects": return project(0, method, body);

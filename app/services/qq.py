@@ -21,6 +21,23 @@ HOUR = {v: i for i, v in enumerate("零一二三四五六七八九十")}
 HOUR.update({"两": 2, "十一": 11, "十二": 12})
 
 
+RELATIVE = re.compile(
+    r"(?<![0-9.零一二两三四五六七八九十百])(?:半个?小时|([0-9]{1,3}|[一二两三四五六七八九]?十[一二三四五六七八九]?|[一二两三四五六七八九])个?(分钟|小时))(?:后|内)"
+)
+
+
+def category(title):
+    for label, pattern in (
+        ("考试", "考试|测验|期中|期末"),
+        ("作业", "作业|实验报告|习题"),
+        ("会议", "会议|开会|组会|班会|例会"),
+        ("活动", "活动|比赛|团建|志愿者"),
+    ):
+        if re.search(pattern, title):
+            return label
+    return ""
+
+
 def parse_date(text, now):
     dates = list(DATE.finditer(text))
     times = list(CLOCK.finditer(text))
@@ -28,6 +45,21 @@ def parse_date(text, now):
     if len(dates) > 1 or len(times) > 1:
         return None, None, False
     try:
+        relative = RELATIVE.findall(text)
+        if relative:
+            if dates or times or len(relative) != 1:
+                return None, None, False
+            number, unit = relative[0]
+            if "十" in number:
+                tens, ones = number.split("十")
+                n = 10 * HOUR.get(tens, 1) + HOUR.get(ones, 0)
+            else:
+                n = int(number) if number.isdigit() else HOUR.get(number, 30)
+            minutes = n * (60 if unit == "小时" else 1)
+            if not 0 < minutes <= 10080:
+                return None, None, False
+            due = (now + timedelta(minutes=minutes)).replace(second=0, microsecond=0)
+            return due.date().isoformat(), due.isoformat(), False
         if dates:
             value = dates[0].group()
             if value.endswith(("天后", "天内")):
@@ -85,7 +117,7 @@ def extract(text, received):
     if not ACTION.search(text) or SENSITIVE.search(text):
         return None
     planned, due, clear = parse_date(text, received.astimezone(CHINA))
-    uncertain = bool(UNCERTAIN.search(text)) or len(text) > 180
+    uncertain = bool(UNCERTAIN.search(text) or RELATIVE.search(text)) or len(text) > 180
     title = text
     if not uncertain and planned:
         title = DATE.sub("", title)
@@ -104,6 +136,7 @@ def extract(text, received):
     return {
         "repeat_rule": repeat,
         "title": title[:200],
+        "category": category(title[:200]),
         "priority": "high" if re.search("紧急|务必|尽快|重要|特急", text) else "medium",
         "planned_date": planned,
         "due_date": due,

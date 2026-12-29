@@ -1,7 +1,8 @@
-# TaskFlow 2.6 · 智能日程与效率增强版
+# TaskFlow 3.5 · 本机待同步统计
 
-- **手机独立使用**　安装 `TaskFlow-Mobile-2.6.apk`，免登录，任务和 QQ 识别都在本机完成。详见[安卓独立版安装、使用与构建](docs/android.md)。
-- **安排今天**　在「今天 → 智能日程」选择可用时间，点击建议时段确认安排。任务详情可设开始时间、预计时长和追加提醒，「统计」可查看效率复盘。详见[日程使用说明](docs/planning.md)。
+- **手机独立使用**　安装 `TaskFlow-Mobile-3.5.apk`，免登录，任务和 QQ 识别都在本机完成。详见[安卓独立版安装、使用与构建](docs/android.md)。
+- **换机和重装**　手机进入「我的 → 数据安全中心 → 自动备份」，选择外部目录、系统支持的个人云盘或已配对电脑。请保管原密码并核对最近成功时间。空白工作空间可在「今天」直接开始恢复。详见[自动备份与恢复](docs/backup.md)。
+- **自动排程**　在「今天 → 智能日程」预览 1、3 或 7 天的计划，勾选后确认。可用专注记录估算时长，在冲突处查找空档。任务详情可设开始时间、预计时长和追加提醒，「统计」可查看效率复盘。详见[日程使用说明](docs/planning.md)。
 - **手机与电脑共享数据**　电脑运行 `start-phone.cmd`，登录后在「跨端同步」生成配对码。手机进入「我的 → 跨端同步」，配对并确认合并。详见[双向同步说明](docs/sync.md)。
 - **电脑单独使用**　运行 `start.cmd`。旧版助手的通知转交功能见[电脑端 QQ 智能收件箱与通知助手](docs/qq.md)。
 
@@ -24,9 +25,21 @@ Vue 3、TypeScript、Vite、FastAPI、SQLAlchemy 2.0。保留 v1 认证、任务
 | [2.2](https://github.com/QQW-wang/TaskFlow/tree/release/v2.2) | 安卓端独立运行，任务、QQ 识别和到期提醒均在本机完成 | [与上版比较](https://github.com/QQW-wang/TaskFlow/compare/a020b8f421d7ad237948f2e31fe6a843c201e601...release/v2.2) |
 | [2.3](https://github.com/QQW-wang/TaskFlow/tree/release/v2.3) | 支持多聊天名单、连续通知、短时去重和自定义关键词 | [与上版比较](https://github.com/QQW-wang/TaskFlow/compare/release/v2.2...release/v2.3) |
 | [2.3.1](https://github.com/QQW-wang/TaskFlow/tree/release/v2.3.1) | 区分授权与连接状态，新增超时重试、手动修复和 iQOO 排查指引 | [与上版比较](https://github.com/QQW-wang/TaskFlow/compare/release/v2.3...release/v2.3.1) |
-| [2.4](https://github.com/QQW-wang/TaskFlow/tree/release/v2.4) | 局域网配对、双向同步与离线冲突选择 | [使用与验证](docs/sync.md) |
-| 2.5（并入 2.6） | 数据安全中心、每日备份、操作保护、诊断和异常重试 | [使用与验证](docs/backup.md) |
-| [2.6](https://github.com/QQW-wang/TaskFlow/tree/release/v2.6) | 推荐排程、时间轴、效率复盘、多级提醒、桌面小组件、QQ 规则增强 | [使用与验证](docs/planning.md) |
+| 2.4 | 局域网配对、双向同步与离线冲突选择 | [使用与验证](docs/sync.md) |
+| 2.5 | 数据安全中心、每日备份、操作保护、诊断和异常重试 | [使用与验证](docs/backup.md) |
+| 2.6 | 推荐排程、时间轴、效率复盘、多级提醒、桌面小组件、QQ 规则增强 | [使用与验证](docs/planning.md) |
+| 3.5（本地构建） | 手机可离线查看待同步数量、回收站及删除标记 | [使用说明](docs/sync.md) |
+| 3.4（本地构建） | 同步时保留仍有效的选择，变动项重新核对，支持只看未选项 | [使用说明](docs/sync.md) |
+| 3.3（本地构建） | 核对新旧版本、签名与文件校验值，确认后复查文件并创建快照 | [使用说明](docs/android.md) |
+| 3.2（本地构建） | 按当前空档、截止时间和历史专注推荐任务，显示理由，确认后填入计时器 | [使用说明](docs/planning.md) |
+| 3.1（本地构建） | 普通修改批量选择、复杂冲突逐条确认和两端选择计数 | [跨端同步](docs/sync.md) |
+| 3.0（本地构建） | 多日排程与撤销、动态排序、专注时长估算、冲突调整和学习任务拆解 | [操作说明](docs/planning.md) |
+| 2.9（本地构建） | 今日概览、周月日历改期、优先级四象限、主题色与七日趋势 | [操作说明](docs/planning.md) |
+| 2.8（本地构建） | 跨品牌监听恢复、相对时间识别、逾期追加提醒、恢复差异对比与日历优化 | [使用与验证](docs/android.md) |
+| 2.7.1（本地构建） | 多品牌后台设置指引、省电状态与监听断开时间 | [排查说明](docs/android.md) |
+| 2.7（本地构建） | 自动保存加密副本、电脑接收、重装恢复引导、应用内本地升级 | [使用与验证](docs/backup.md) |
+
+[持续集成](.github/workflows/check.yml)在推送、拉取请求或手动触发时使用临时环境运行回归并构建测试包。临时签名只供测试，升级安装包应使用原签名在本地构建。版本名由安卓独立版清单统一提供。
 
 安卓版本按开发记录补录，提交时间为整理时间。旧版源码重新构建后，已与对应原 APK 核对程序代码、页面、清单和资源。仓库仅保存源码，安装包请按[构建说明](docs/android.md)生成。
 

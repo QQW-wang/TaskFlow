@@ -1,8 +1,25 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { history as focusHistory, studySteps } from './autoplan'
+import { ref, computed, onMounted } from 'vue'
 import { Trash2, X, Plus, ChevronUp } from '@lucide/vue'
-import { api, getVersion, mobile, states, levels, local, type Project, type Task } from './data'
-const props = defineProps<{ task: Partial<Task>; projects: Project[]; reminders: boolean }>()
+import {
+  api,
+  getVersion,
+  mobile,
+  states,
+  levels,
+  local,
+  type Project,
+  type Task,
+  type Session,
+} from './data'
+const props = defineProps<{
+  task: Partial<Task>
+  tasks: Task[]
+  sessions: Session[]
+  projects: Project[]
+  reminders: boolean
+}>()
 const emit = defineEmits<{ close: []; saved: []; remove: [id: number] }>()
 const dialog = ref<HTMLDialogElement>(),
   err = ref(''),
@@ -10,7 +27,7 @@ const dialog = ref<HTMLDialogElement>(),
   step = ref('')
 const t = props.task
 const start = ref(t.schedule?.start ?? '')
-const minutes = ref(t.schedule?.minutes ?? 30)
+const minutes = ref<number | ''>(t.schedule?.minutes ?? '')
 const alerts = ref([...(t.schedule?.alerts ?? [])])
 const opened = getVersion()
 const draft = ref({
@@ -26,6 +43,19 @@ const draft = ref({
   reminder_minutes: t.reminder_minutes ?? null,
   repeat_rule: t.repeat_rule ?? null,
 })
+const estimator = computed(() => focusHistory(props.tasks, props.sessions, Date.now()))
+const estimate = computed(() =>
+  estimator.value({
+    project_id: draft.value.project_id,
+    tags: draft.value.tags.split(/[\s,，#]+/).filter(Boolean),
+  }),
+)
+const steps = computed(() => studySteps(draft.value.title))
+function insertSteps() {
+  if (!draft.value.subtasks.length && !step.value.trim()) {
+    draft.value.subtasks = steps.value.map((title) => ({ title, done: false }))
+  }
+}
 function add() {
   if (step.value.trim()) {
     draft.value.subtasks.push({ done: false, title: step.value.trim() })
@@ -41,20 +71,21 @@ async function save() {
   add()
   busy.value = true
   const d = draft.value
+  const extra =
+    d.due_date && d.reminder_minutes !== null
+      ? alerts.value.filter((n) => n !== d.reminder_minutes)
+      : []
+  const at = (d.planned_date && start.value) || null
   try {
     await api(
       '/tasks' + (t.id ? '/' + t.id : ''),
       t.id ? 'PATCH' : 'POST',
       {
         ...d,
-        schedule: {
-          start: (d.planned_date && start.value) || null,
-          minutes: minutes.value,
-          alerts:
-            d.due_date && d.reminder_minutes !== null
-              ? alerts.value.filter((n) => n !== d.reminder_minutes)
-              : [],
-        },
+        schedule:
+          minutes.value !== '' || at || extra.length
+            ? { start: at, minutes: minutes.value === '' ? 30 : minutes.value, alerts: extra }
+            : null,
         due_date: d.due_date ? new Date(d.due_date).toISOString() : null,
         reminder_minutes: d.due_date ? d.reminder_minutes : null,
         planned_date: d.planned_date || null,
@@ -122,10 +153,27 @@ onMounted(() => dialog.value?.showModal())
           开始时间
           <input type="time" v-model="start" :disabled="!draft.planned_date" />
         </label>
-        <label>
-          预计时长（分钟）
-          <input type="number" v-model.number="minutes" min="1" max="1440" required />
-        </label>
+        <div>
+          <label>
+            预计时长（分钟）
+            <input
+              type="number"
+              v-model.number="minutes"
+              min="1"
+              max="1440"
+              :placeholder="start || alerts.length ? '默认 30' : '留空可自动估算'"
+            />
+          </label>
+          <button
+            type="button"
+            v-if="estimate"
+            class="accent"
+            @click.prevent="minutes = estimate.minutes"
+          >
+            采用 {{ estimate.minutes }} 分钟 · {{ estimate.source }}
+            {{ estimate.count }} 项专注中位数
+          </button>
+        </div>
         <label>
           重复
           <select v-model="draft.repeat_rule">
@@ -149,6 +197,17 @@ onMounted(() => dialog.value?.showModal())
         </label>
       </div>
       <div v-if="draft.due_date && draft.reminder_minutes !== null">
+        <label>
+          提前分钟数（0 为到期时）
+          <input
+            type="number"
+            required
+            min="0"
+            max="10080"
+            step="1"
+            v-model.number="draft.reminder_minutes"
+          />
+        </label>
         <b>追加提醒</b>
         <div class="extra-alerts">
           <button
@@ -186,6 +245,14 @@ onMounted(() => dialog.value?.showModal())
       <b>
         子任务 · {{ draft.subtasks.filter((s) => s.done).length }} / {{ draft.subtasks.length }}
       </b>
+      <button
+        v-if="steps.length && !draft.subtasks.length && !step.trim()"
+        type="button"
+        class="accent"
+        @click="insertSteps"
+      >
+        按标题拆成 {{ steps.length }} 步 · 可编辑
+      </button>
       <div v-for="(s, i) in draft.subtasks" :key="i" class="inline">
         <input type="checkbox" v-model="s.done" aria-label="子任务完成" />
         <input v-model="s.title" required maxlength="200" aria-label="子任务内容" />

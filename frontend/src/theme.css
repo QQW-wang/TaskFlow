@@ -109,14 +109,15 @@ a:focus-visible {
   outline-offset: 2px;
 }
 button.primary {
-  background: #6254d8;
+  background: var(--solid);
   color: white;
   font-weight: 600;
   padding: 10px 16px;
   box-shadow: 0 3px 7px #40269918;
 }
 button.primary:hover:not(:disabled) {
-  background: #5042c1;
+  background: var(--solid);
+  filter: brightness(0.9);
 }
 .danger {
   color: var(--bad);
@@ -213,7 +214,7 @@ meter {
   width: 34px;
   border-radius: 11px;
   padding: 6px;
-  background: linear-gradient(130deg, #a799ff, #6355e4);
+  background: linear-gradient(130deg, var(--glow), var(--solid));
   color: white;
   stroke-width: 2.5;
 }
@@ -332,7 +333,7 @@ nav button span {
 }
 nav .chosen,
 nav .chosen:hover:not(:disabled) {
-  background: #413e79;
+  background: var(--solid);
   color: white;
   font-weight: 600;
 }
@@ -398,7 +399,7 @@ kbd {
   padding: 30px 4% 68px;
 }
 .banner {
-  background: linear-gradient(100deg, light-dark(#eae9ff, #303159), light-dark(#d8d4ff, #625d99));
+  background: var(--tint);
   position: relative;
   isolation: isolate;
   overflow: hidden;
@@ -421,7 +422,7 @@ kbd {
 .banner .inline,
 .banner small {
   font-size: 13px;
-  color: light-dark(#494977, #e6e3ff);
+  color: var(--ink);
   flex-wrap: wrap;
 }
 .banner progress {
@@ -636,50 +637,416 @@ progress::-webkit-progress-value {
   grid-column: 1/3;
   justify-content: end;
 }
-.calendar {
+/* 2.9 workspace */
+:root {
+  --solid: #5c51cf;
+  --glow: #bbb2ff;
+  --wash: #eeebff;
+  --shade: #383454;
+}
+:root[data-accent='ocean'] {
+  --solid: #1761ba;
+  --glow: #91c5ff;
+  --wash: #e3f0ff;
+  --shade: #203b59;
+}
+:root[data-accent='pine'] {
+  --solid: #087361;
+  --glow: #76dec6;
+  --wash: #def5ee;
+  --shade: #173e3b;
+}
+:root[data-accent='berry'] {
+  --solid: #ae385e;
+  --glow: #ffacc6;
+  --wash: #ffe7ef;
+  --shade: #512a40;
+}
+:root[data-accent='amber'] {
+  --solid: #a04f13;
+  --glow: #ffbd87;
+  --wash: #ffeedb;
+  --shade: #513624;
+}
+:root[data-accent] {
+  --a: var(--solid);
+  --tint: var(--wash);
+}
+:root[data-accent][data-theme='dark'] {
+  --a: var(--glow);
+  --tint: var(--shade);
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-accent][data-theme='auto'] {
+    --a: var(--glow);
+    --tint: var(--shade);
+    --paper: #1b1d29;
+    --bg: #11131c;
+    --ink: #edf0fb;
+    --muted: #aeb6cc;
+    --line: #323646;
+    --soft: #292d40;
+    --bad: #ff9d9d;
+    --green: #61d3b6;
+  }
+}
+.swatches {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 2px;
-  margin: 18px 0;
-  background: var(--line);
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+}
+.swatches span {
+  grid-column: 1/-1;
+  font-size: 13px;
+}
+.swatches button {
+  height: 38px;
+  color: white;
+}
+.swatches button[aria-pressed='true'] {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.pulse {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 2fr);
+  align-items: center;
+  padding: 12px 10px;
+  margin: -8px 0 16px;
+  border-radius: 16px;
+  background: var(--paper);
   border: 1px solid var(--line);
 }
-.calendar > b,
-.calendar section {
-  min-width: 0;
-  padding: 5px;
-  background: var(--paper);
+.pulse > div {
+  padding: 0 16px;
 }
-.calendar section {
-  min-height: 100px;
+.pulse > div + div {
+  border-left: 1px solid var(--line);
+}
+.pulse b {
+  display: block;
+  font-size: 22px;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+.pulse button {
+  background: var(--tint);
+  color: var(--a);
+  padding: 10px;
+  text-align: left;
+}
+.pulse button span {
+  min-width: 0;
+  flex: 1;
+}
+.pulse button small {
+  color: inherit;
+}
+.pulse button strong {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink);
+}
+.pulse.quiet {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.datebook {
+  background: var(--paper);
+  padding: 18px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+}
+.datebook header {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.datebook header button {
+  min-height: 38px;
+}
+.datebook summary {
+  color: var(--a);
+  margin-top: 15px;
+  cursor: pointer;
+}
+.move-tip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 4px 10px;
+  font-size: 13px;
+  border-radius: 10px;
+  background: var(--tint);
+  color: var(--a);
+}
+.calendar {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+  margin: 10px 0 18px;
 }
 .calendar > b {
   text-align: center;
   font-weight: 500;
   color: var(--muted);
+  font-size: 12px;
+  padding-bottom: 5px;
+}
+.calendar section {
+  padding: 4px;
+  min-height: 104px;
+  background: var(--bg);
+  border-radius: 9px;
+  min-width: 0;
 }
 .calendar .other {
-  background: var(--bg);
   color: var(--muted);
+  background: var(--paper);
 }
-.calendar button {
-  font-size: 12px;
-  padding: 3px 6px;
-}
-.calendar button + button {
-  width: 100%;
-  display: block;
-  text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--a);
+.calendar section.selected {
+  box-shadow: inset 0 0 0 2px var(--a);
   background: var(--tint);
-  margin-top: 3px;
 }
-.calendar .selected button:first-child {
-  background: var(--a);
-  color: var(--paper);
+.calendar .daypick {
+  width: 100%;
+  padding: 5px;
+  min-height: 34px;
+  justify-content: space-between;
+  font-weight: 600;
+}
+.daypick[aria-current='date'] span {
+  background: var(--solid);
+  color: white;
+  border-radius: 50%;
+  width: 24px;
+  height: 24px;
+  line-height: 24px;
+}
+.daypick small {
+  color: var(--a);
+  font-size: 11px;
+}
+.calendar .event {
+  display: block;
+  width: 100%;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  background: var(--paper);
+  margin-top: 3px;
+  border-left: 3px solid var(--a);
+  border-radius: 4px;
+  padding: 4px;
+  font-size: 12px;
+}
+.calendar.weekly section {
+  min-height: 0;
+}
+.weekly .daypick {
+  flex-direction: column;
+  gap: 2px;
+  min-height: 56px;
+  justify-content: flex-start;
+}
+.agenda-row,
+.quadrants article > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  padding: 6px 0;
+}
+.agenda-row > button:last-child {
+  flex-shrink: 0;
+  color: var(--a);
+}
+.agenda-row [aria-pressed='true'] {
+  background: var(--tint);
+}
+.detail {
+  flex: 1;
+  justify-content: flex-start;
+  text-align: left;
+  overflow-wrap: anywhere;
+  padding: 7px 4px;
+}
+.detail b {
+  flex: none;
+  width: 50px;
+  color: var(--a);
+  font-variant-numeric: tabular-nums;
+}
+.detail small {
+  display: block;
+}
+.logic {
+  margin: 0 0 12px;
+  font-size: 13px;
+}
+.quadrants {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.quadrants article {
+  min-height: 158px;
+  padding: 15px;
+  background: var(--paper);
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  --marker: var(--muted);
+}
+.quadrants article:first-child {
+  --marker: var(--bad);
+}
+.quadrants article:nth-child(2) {
+  --marker: var(--a);
+}
+.quadrants article:nth-child(3) {
+  --marker: var(--green);
+}
+.quadrants h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.quadrants h3:before {
+  content: '';
+  background: var(--marker);
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.quadrants h3 small {
+  margin-left: auto;
+  background: var(--soft);
+  border-radius: 10px;
+  padding: 0 8px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .enter,
+  .content,
+  dialog[open] {
+    animation: arrive 0.18s ease-out;
+  }
+  @keyframes arrive {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}
+@media (max-width: 760px) {
+  .pulse {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    text-align: center;
+    margin: 0 0 12px;
+    padding: 10px;
+  }
+  .pulse > div {
+    padding: 0 4px;
+  }
+  .pulse button {
+    grid-column: 1/-1;
+    margin-top: 8px;
+    padding: 7px 10px;
+  }
+  .pulse b {
+    font-size: 19px;
+  }
+  .datebook {
+    padding: 10px;
+  }
+  .datebook h2 {
+    font-size: 16px;
+  }
+  .datebook .inline {
+    gap: 0;
+  }
+  .calendar {
+    gap: 2px;
+  }
+  .calendar .event {
+    display: none;
+  }
+  .calendar .daypick {
+    flex-direction: column;
+    gap: 1px;
+    min-height: 50px;
+    padding: 4px 0;
+    justify-content: flex-start;
+  }
+  .datebook .calendar section {
+    min-height: 0;
+    padding: 0;
+  }
+  .bar .modes button {
+    padding: 9px 7px;
+  }
+  .bar .modes button svg {
+    display: none;
+  }
+  .bar {
+    flex-wrap: wrap;
+  }
+  .datebook header small {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .datebook .inline button {
+    padding: 6px 8px;
+  }
+  .bar .modes {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+  .bar .modes button {
+    min-height: 40px;
+  }
+  .bar .field {
+    min-width: 120px;
+  }
+  .swatches button {
+    padding: 4px;
+  }
+}
+@media (max-width: 520px) {
+  .quadrants {
+    gap: 7px;
+  }
+  .quadrants article {
+    padding: 10px 8px;
+    min-height: 108px;
+  }
+  .quadrants article > div {
+    gap: 5px;
+    align-items: flex-start;
+  }
+  .quadrants .round {
+    margin-top: 6px;
+  }
+  .quadrants h3 {
+    font-size: 12px;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .quadrants .detail {
+    font-size: 13px;
+    padding: 4px 0;
+  }
+  .quadrants h3 small {
+    padding: 0 4px;
+  }
 }
 .empty {
   color: var(--muted);
@@ -794,14 +1161,21 @@ dialog::backdrop {
   align-items: end;
   justify-content: space-around;
 }
-.bars div {
+.bars button {
+  flex: 1;
+  padding: 5px 0;
+  font-variant-numeric: tabular-nums;
   display: grid;
   justify-items: center;
   gap: 7px;
 }
+.bars button[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--a);
+}
 .bars i {
   width: clamp(12px, 3vw, 36px);
-  background: linear-gradient(#9f94ff, #6154dc);
+  background: linear-gradient(var(--glow), var(--solid));
   border-radius: 5px 5px 0 0;
 }
 .heat {
@@ -823,8 +1197,19 @@ dialog::backdrop {
   max-width: 550px;
   margin: auto;
 }
+.focus-tip {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--tint);
+}
 .focus select {
-  max-width: 300px;
+  max-width: min(300px, 100%);
+  min-width: 0;
 }
 .focus h2 {
   display: flex;

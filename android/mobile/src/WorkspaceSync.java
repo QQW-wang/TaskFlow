@@ -13,6 +13,8 @@ final class WorkspaceSync {
     private static volatile String error = "";
     private static volatile boolean retryable;
     private static volatile JSONArray conflicts = new JSONArray();
+    private static volatile JSONObject pending;
+    private static volatile boolean inspecting;
 
     private static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences("workspace-sync", Context.MODE_PRIVATE);
@@ -20,6 +22,12 @@ final class WorkspaceSync {
 
     static void checkVersion(Context context, long expected) {
         check(expected == prefs(context).getLong("revision", 0), "电脑已同步新内容，请保留草稿并重新打开最新记录");
+    }
+
+    static SyncPeer backupPeer(Context context) {
+        String peer = prefs(context).getString("peer", "");
+        check(!peer.isEmpty(), "请先配对电脑");
+        return new SyncPeer(peer);
     }
 
     static void taskChanged(Context context) {
@@ -32,6 +40,7 @@ final class WorkspaceSync {
     }
 
     static void restored(Context context) {
+        pending = null;
         SharedPreferences p = prefs(context);
         p.edit().remove("cursor").putBoolean("auto", false)
             .putLong("revision", p.getLong("revision", 0)+1).apply();
@@ -44,6 +53,7 @@ final class WorkspaceSync {
         SharedPreferences p = prefs(context);
         try {
             return new JSONObject().put("busy", busy).put("error", error)
+                .put("pending", pending).put("inspecting", inspecting)
                 .put("retryable", retryable)
                 .put("paired", p.contains("peer")).put("account", p.getString("account", ""))
                 .put("auto", p.getBoolean("auto", false)).put("last", p.getLong("last", 0))
@@ -54,6 +64,22 @@ final class WorkspaceSync {
     static synchronized void command(Context context, String action, String input) {
         if (busy) return;
         Context app = context.getApplicationContext();
+        pending = null;
+        if ("inspect".equals(action)) {
+            inspecting = true;
+            busy = true;
+            worker.execute(() -> {
+                try {
+                    pending = Database.open(app).transaction(SyncData::pending);
+                } catch (Exception e) {
+                    error = "无法统计本机变更，请稍后再试";
+                } finally {
+                    inspecting = false;
+                    busy = false;
+                }
+            });
+            return;
+        }
         busy = true;
         error = "";
         retryable = false;
@@ -61,6 +87,7 @@ final class WorkspaceSync {
             SharedPreferences p = prefs(app);
             try {
                 if ("forget".equals(action)) {
+                    AutoBackup.unpair(app);
                     // Keep the common baseline bound to its original account, even after revocation.
                     p.edit().remove("peer").remove("account").remove("auto").apply();
                     conflicts = new JSONArray();
@@ -71,6 +98,7 @@ final class WorkspaceSync {
                     JSONObject response = invite.post(true, new JSONObject());
                     String paired = invite.paired(response);
                     new SyncPeer(paired);
+                    AutoBackup.unpair(app);
                     p.edit().putString("peer", paired).putString("account", response.getString("account"))
                         .putBoolean("auto", false).apply();
                     conflicts = new JSONArray();

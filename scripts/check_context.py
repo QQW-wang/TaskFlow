@@ -47,13 +47,15 @@ def main() -> int:
         "README.md",
         "PROJECT_CONTEXT.md",
         "docs/android.md",
-        "android/build.py",
-        "frontend/tests/mobile.mjs",
     ):
         path = ROOT / name
         if not path.is_file() or apk not in path.read_text(encoding="utf-8"):
             errors.append(f"{name} should reference {apk}")
 
+    for name in ("android/build.py", "frontend/tests/mobile.mjs"):
+        source = (ROOT / name).read_text(encoding="utf-8")
+        if "AndroidManifest.xml" not in source or "versionName" not in source:
+            errors.append(f"{name} should use the manifest version")
     changelog = docs.get(ROOT / "CHANGELOG.md", "")
     if not re.search(rf"^## {re.escape(version)}(?:\s|$)", changelog, re.M):
         errors.append(f"Missing CHANGELOG.md entry for {version}")

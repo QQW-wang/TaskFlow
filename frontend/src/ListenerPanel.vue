@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Smartphone, RefreshCw } from '@lucide/vue'
+import { settingHint, powerRows, type Device } from './device'
 
 defineProps<{ count: number }>()
 
@@ -12,19 +13,18 @@ const stages = {
   destroyed: '监听服务已停止',
   connected: '监听已连接',
 }
-type Link = {
+type Link = Device & {
   granted?: boolean
   phase: 'idle' | 'waiting' | 'connected' | 'timeout' | 'denied' | 'failed' | 'unavailable'
   stage?: keyof typeof stages
   repair?: boolean
   attempts?: number
-  restricted?: boolean
-  vivo?: boolean
   android?: string
   result?: string
   time?: number
 }
 const link = ref<Link>({ phase: 'idle' })
+const hint = computed(() => settingHint(link.value))
 const waiting = computed(() => link.value.phase === 'waiting')
 const connected = computed(() => link.value.phase === 'connected' && link.value.granted)
 const problem = computed(() => link.value.granted && !connected.value && !waiting.value)
@@ -95,7 +95,8 @@ onUnmounted(() => {
         {{ stages[link.stage] }} · Android {{ link.android }}
       </span>
       <span v-else>
-        系统授权覆盖其他应用的通知。仅识别名单内的 QQ 通知。开启跨端同步后，已生成的任务会共享到电脑。
+        系统授权覆盖其他应用的通知。仅识别名单内的 QQ
+        通知。开启跨端同步后，已生成的任务会共享到电脑。
       </span>
     </div>
     <p v-if="link.restricted" class="danger">
@@ -104,11 +105,17 @@ onUnmounted(() => {
     <template v-if="problem">
       <p v-if="!link.repair">修复会重新注册 TaskFlow 的通知监听服务，保留任务和聊天名单。</p>
       <p v-else>请打开「管理通知使用权」，仅关闭 TaskFlow 的开关，等几秒再开启，然后回到这里。</p>
-      <p v-if="link.vivo" class="hint">
-        <b>iQOO / vivo</b>
-        · 在系统设置中搜索「自启动」，允许 TaskFlow 自启动。若锁屏后断开，再检查「后台耗电管理」。
-      </p>
     </template>
+    <details v-if="problem || connected" :open="problem || link.restricted">
+      <summary>锁屏后漏收？检查后台设置</summary>
+      <div v-for="[label, value] in powerRows(link)" :key="label">{{ label }} · {{ value }}</div>
+      <p v-if="connected">先确认锁屏时 QQ 有显示正文的新通知，再核对聊天名单和上方识别结果。</p>
+      <p class="hint">
+        <b>{{ hint.label }}</b>
+        · 可在系统设置中搜索「{{ hint.terms }}」，检查 TaskFlow 的后台权限。名称因系统版本而异。
+      </p>
+      <small>未豁免也能正常接收通知。仅在反复漏收时尝试调整，放宽限制可能增加耗电。</small>
+    </details>
     <footer>
       <button v-if="problem" type="button" class="primary" @click="refresh(true)">
         <RefreshCw />
@@ -122,7 +129,12 @@ onUnmounted(() => {
       >
         {{ link.granted === false ? '开启通知使用权' : '管理通知使用权' }}
       </button>
-      <button v-if="problem || link.restricted" type="button" class="accent" @click="appSettings">
+      <button
+        v-if="problem || connected || link.restricted"
+        type="button"
+        class="accent"
+        @click="appSettings"
+      >
         应用信息
       </button>
     </footer>
@@ -155,6 +167,15 @@ h2 {
 }
 .hint {
   color: var(--ink);
+}
+details {
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 6px 0;
 }
 footer {
   flex-wrap: wrap;

@@ -1,11 +1,25 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { CalendarClock, ChevronDown, ChevronLeft, ChevronRight } from '@lucide/vue'
-import { day, type Task } from './data'
+import { day, type Task, type Session } from './data'
+import AutoPlan from './AutoPlan.vue'
+import { nextOpening, type Change } from './autoplan'
 import { clock, recommend, timeline, schedule } from './planner'
+const automatic = ref(true)
+const selected = ref<number>()
+const opening = computed(() => {
+  if (selected.value === undefined) return
+  const row = blocks.value.find((b) => b.conflict && b.t.id === selected.value)
+  if (row) return nextOpening(props.tasks, row.t, props.now)
+})
 
-const props = defineProps<{ tasks: Task[]; now: number }>()
-const emit = defineEmits<{ edit: [Task]; patch: [Task, Partial<Task>] }>()
+const props = defineProps<{ tasks: Task[]; sessions: Session[]; now: number }>()
+const emit = defineEmits<{
+  edit: [Task]
+  patch: [Task, Partial<Task>]
+  applied: [Change[]]
+  refresh: []
+}>()
 const budget = ref(120),
   offset = ref(0)
 const date = computed(() => day(props.now, offset.value))
@@ -15,6 +29,12 @@ const conflicts = computed(() => blocks.value.filter((b) => b.conflict).length)
 const dragging = ref<Task>()
 function move(t: Task, start: string, when = date.value) {
   emit('patch', t, { planned_date: when, schedule: schedule(t, start || null) })
+}
+function acceptOpening(t: Task) {
+  const offer = opening.value
+  if (!offer || offer.t.id !== t.id) return
+  move(t, clock(offer.at), offer.date)
+  selected.value = undefined
 }
 function accept(t: Task, at: number) {
   offset.value = 0
@@ -33,51 +53,66 @@ function drop(at: number) {
       <span :class="{ danger: conflicts }">
         {{ offset ? date.slice(5) + ' ' : ''
         }}{{ conflicts ? conflicts + ' 项时间冲突' : blocks.length + ' 项已排期' }} ·
-        {{ plan.suggestions.length }} 条建议
+        {{ automatic ? '自动排程' : plan.suggestions.length + ' 条建议' }}
       </span>
       <ChevronDown />
     </summary>
     <div class="body">
-      <div class="line">
-        <h3>今日建议</h3>
-        <label>
-          可用时间
-          <select v-model="budget" aria-label="可用时间">
-            <option v-for="n in [15, 30, 60, 90, 120, 180, 240, 480]" :value="n">
-              {{ n }} 分钟
-            </option>
-          </select>
-        </label>
+      <div class="modes" style="margin-top: 14px">
+        <button :aria-pressed="automatic" @click="automatic = true">自动排程</button>
+        <button :aria-pressed="!automatic" @click="automatic = false">单项建议</button>
       </div>
-      <small>按截止时间、优先级和进度推荐，避开已有安排。点击时间确认。</small>
-      <div
-        class="row"
-        v-for="r in plan.suggestions"
-        :key="r.t.id"
-        draggable="true"
-        @dragstart="dragging = r.t"
-        @dragend="dragging = undefined"
-      >
-        <button class="info" @click="emit('edit', r.t)">
-          <b>{{ r.t.title }}</b>
-          <small>{{ r.reason }} · {{ r.minutes }} 分钟</small>
-          <small class="danger" v-if="r.late">预计晚于截止时间</small>
+      <AutoPlan
+        v-if="automatic"
+        :tasks="tasks"
+        :sessions="sessions"
+        :now="now"
+        @edit="emit('edit', $event)"
+        @applied="emit('applied', $event)"
+        @refresh="emit('refresh')"
+      />
+      <template v-else>
+        <div class="line">
+          <h3>今日建议</h3>
+          <label>
+            可用时间
+            <select v-model="budget" aria-label="可用时间">
+              <option v-for="n in [15, 30, 60, 90, 120, 180, 240, 480]" :value="n">
+                {{ n }} 分钟
+              </option>
+            </select>
+          </label>
+        </div>
+        <small>按截止时间、优先级和进度推荐，避开已有安排。点击时间确认。</small>
+        <div
+          class="row"
+          v-for="r in plan.suggestions"
+          :key="r.t.id"
+          draggable="true"
+          @dragstart="dragging = r.t"
+          @dragend="dragging = undefined"
+        >
+          <button class="info" @click="emit('edit', r.t)">
+            <b>{{ r.t.title }}</b>
+            <small>{{ r.reason }} · {{ r.minutes }} 分钟</small>
+            <small class="danger" v-if="r.late">预计晚于截止时间</small>
+          </button>
+          <button class="slot" @click="accept(r.t, r.at)">
+            + {{ clock(r.at) }}–{{ clock(r.end) }}
+          </button>
+        </div>
+        <p v-if="!plan.first">今天没有待安排的任务</p>
+        <p v-if="plan.remaining">
+          另有 {{ plan.remaining }} 项待安排。建议时段为 08:00–22:00，最多显示 5 项。
+        </p>
+        <button
+          v-if="!plan.suggestions.length && plan.first"
+          class="info"
+          @click="emit('edit', plan.first.t)"
+        >
+          手动安排 · {{ plan.first.t.title }}
         </button>
-        <button class="slot" @click="accept(r.t, r.at)">
-          + {{ clock(r.at) }}–{{ clock(r.end) }}
-        </button>
-      </div>
-      <p v-if="!plan.first">今天没有待安排的任务</p>
-      <p v-if="plan.remaining">
-        另有 {{ plan.remaining }} 项待安排。建议时段为 08:00–22:00，最多显示 5 项。
-      </p>
-      <button
-        v-if="!plan.suggestions.length && plan.first"
-        class="info"
-        @click="emit('edit', plan.first.t)"
-      >
-        手动安排 · {{ plan.first.t.title }}
-      </button>
+      </template>
       <div class="line">
         <h3>时间轴</h3>
         <div class="inline">
@@ -122,7 +157,22 @@ function drop(at: number) {
             超过截止时间
           </small>
         </button>
-        <button v-if="b.at >= 0" @click="move(b.t, clock(b.at), day(now, offset + 1))">
+        <div v-if="b.conflict" class="repair">
+          <button v-if="selected !== b.t.id" class="slot" @click="selected = b.t.id">
+            查找空档
+          </button>
+          <template v-else>
+            <button v-if="opening" class="slot" @click="acceptOpening(b.t)">
+              改到 {{ opening.date.slice(5) }}
+              <br />
+              {{ clock(opening.at) }}
+              <small v-if="opening.late" class="danger">晚于截止</small>
+            </button>
+            <small v-else>7 天内无空档</small>
+            <button @click="selected = undefined">取消</button>
+          </template>
+        </div>
+        <button v-else-if="b.at >= 0" @click="move(b.t, clock(b.at), day(now, offset + 1))">
           推迟一天
         </button>
       </div>
@@ -216,6 +266,11 @@ small {
   border-left: 3px solid var(--a);
   border-radius: 5px;
   background: var(--bg);
+}
+.repair {
+  display: grid;
+  max-width: 96px;
+  text-align: center;
 }
 .collision {
   border-color: var(--bad);

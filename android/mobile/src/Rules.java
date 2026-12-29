@@ -49,9 +49,38 @@ final class Rules {
         return i >= 0 && value.length() == 1 ? i : Integer.parseInt(value);
     }
 
+    private static final Pattern RELATIVE = Pattern.compile(
+        "(?<![0-9.零一二两三四五六七八九十百])(?:半个?小时|([0-9]{1,3}|[一二两三四五六七八九]?十[一二三四五六七八九]?|[一二两三四五六七八九])个?(分钟|小时))(?:后|内)");
+
+    private static int quantity(String number) {
+        int ten = number.indexOf('十');
+        if (ten < 0) return hour(number);
+        int tens = ten == 0 ? 1 : hour(number.substring(0, ten));
+        return tens * 10 + (ten + 1 == number.length() ? 0 : hour(number.substring(ten + 1)));
+    }
+
+    static String category(String title) {
+        if (title.matches(".*(考试|测验|期中|期末).*")) return "考试";
+        if (title.matches(".*(作业|实验报告|习题).*")) return "作业";
+        if (title.matches(".*(会议|开会|组会|班会|例会).*")) return "会议";
+        if (title.matches(".*(活动|比赛|团建|志愿者).*")) return "活动";
+        return "";
+    }
+
     private static boolean schedule(String text, OffsetDateTime now, JSONObject draft) throws JSONException {
         Matcher days = DATE.matcher(text), times = CLOCK.matcher(text);
         boolean dated = days.find(), timed = times.find();
+        Matcher relative = RELATIVE.matcher(text);
+        if (relative.find()) {
+            if (dated || timed || RELATIVE.matcher(text).find(relative.end())) return false;
+            int delta = relative.group(1) == null ? 30 : quantity(relative.group(1)) *
+                ("小时".equals(relative.group(2)) ? 60 : 1);
+            if (delta > 0 && delta <= 10080) {
+                OffsetDateTime limit = now.plusMinutes(delta).withSecond(0).withNano(0);
+                draft.put("planned_date", limit.toLocalDate().toString()).put("due_date", limit.toInstant().toString());
+            }
+            return false;
+        }
         LocalDate day = dated ? date(days, now.toLocalDate()) : now.toLocalDate();
         if ((dated && days.find()) || (timed && CLOCK.matcher(text).find(times.end()))) return false;
         if (dated) draft.put("planned_date", day.toString());
@@ -102,7 +131,7 @@ final class Rules {
             // Invalid dates or times must be reviewed.
         }
         String title = text;
-        boolean uncertain = text.length() > 180 || UNCERTAIN.matcher(text).find();
+        boolean uncertain = RELATIVE.matcher(text).find() || text.length() > 180 || UNCERTAIN.matcher(text).find();
         if (text.contains("每天") || text.contains("每周") || text.contains("每星期") ||
                 text.contains("天内") || text.contains("天后")) clear = false;
         if (!uncertain && !draft.isNull("planned_date")) {
@@ -116,7 +145,7 @@ final class Rules {
         title = title.replaceAll("\\s+", " ").replaceAll("^[ ，。！!、]+|[ ，。！!、]+$", "");
         if (title.isEmpty()) title = text;
         if (title.length() > 200) title = title.substring(0, Character.isHighSurrogate(title.charAt(199)) ? 199 : 200);
-        return draft.put("title", title).put("priority", HIGH.matcher(text).find() ? "high" : "medium")
+        return draft.put("category", category(title)).put("title", title).put("priority", HIGH.matcher(text).find() ? "high" : "medium")
             .put("clear", action && clear && !uncertain && REQUEST.matcher(text).find());
     }
 }

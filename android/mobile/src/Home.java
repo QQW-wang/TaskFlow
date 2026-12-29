@@ -60,6 +60,12 @@ public final class Home extends Activity {
             }
         }
 
+        @JavascriptInterface public int overdueInterval() { return Alarm.repeatInterval(Home.this); }
+        @JavascriptInterface public void setOverdueInterval(int minutes) {
+            if (minutes != 0 && minutes != 15 && minutes != 30 && minutes != 60) return;
+            getSharedPreferences("reminders", MODE_PRIVATE).edit().putInt("interval", minutes).apply();
+            Alarm.refresh(Home.this);
+        }
         @JavascriptInterface public boolean remindersEnabled() { return Alarm.enabled(Home.this); }
 
         @JavascriptInterface public void manageReminders() {
@@ -84,6 +90,12 @@ public final class Home extends Activity {
         @JavascriptInterface public void retryListener() { Listener.retry(Home.this); }
 
         @JavascriptInterface public String syncStatus() { return WorkspaceSync.status(Home.this); }
+
+        @JavascriptInterface public String backupStatus() { return AutoBackup.status(Home.this); }
+
+        @JavascriptInterface public void backupCommand(String action, String input) {
+            AutoBackup.command(Home.this,action,input);
+        }
 
         @JavascriptInterface public void backupFile(String kind, String content) {
             runOnUiThread(() -> files.open(web, kind, content));

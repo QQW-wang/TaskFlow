@@ -40,6 +40,25 @@ class Schedule(BaseModel):
         return value
 
 
+class PlanSlot(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    planned_date: date | None
+    schedule: Schedule | None
+
+
+class PlanChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: int = Field(gt=0, strict=True)
+    due_date: AwareDatetime | None
+    before: PlanSlot
+    after: PlanSlot
+
+
+class PlanBatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    changes: list[PlanChange] = Field(min_length=1, max_length=35)
+
+
 class Planning(BaseModel):
     schedule: Schedule | None = None
     project_id: int | None = Field(None, gt=0)

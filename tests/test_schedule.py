@@ -71,3 +71,22 @@ async def test_review_multi_and_recurring(client):
     ).status_code == 200
     tasks = (await client.get("/api/v1/tasks", headers=user)).json()
     assert tasks["total"] == 1 and tasks["items"][0]["repeat_rule"] == "daily"
+
+
+async def test_relative_review_and_independent_plan(client):
+    now = datetime.fromisoformat("2028-01-01T23:45:00+08:00")
+    draft = extract("请半小时后提交作业", now)
+    assert extract("请二十五分钟后参加会议", now)["due_date"] == "2028-01-02T00:10:00+08:00"
+    assert draft["category"] == "作业" and not draft["clear"]
+    assert draft["due_date"] == "2028-01-02T00:15:00+08:00"
+    assert extract("请明天30分钟后开会", now)["due_date"] is None
+    user = await register_and_login(client)
+    path = "/api/v1/qq"
+    data = dict(source="样例组", received_at=now.isoformat(), text="请半小时后提交作业")
+    (await client.post(path + "/manual", headers=user, json=data)).raise_for_status()
+    [row] = (await client.get(path + "/inbox", headers=user)).json()
+    decision = dict(action="accept", due_date=draft["due_date"], planned_date="2028-01-01", reminder_minutes=10)
+    (await client.post(f"{path}/inbox/{row['id']}", headers=user, json=decision)).raise_for_status()
+    [task] = (await client.get("/api/v1/tasks", headers=user)).json()["items"]
+    assert task["reminder_minutes"] == 10
+    assert task["planned_date"] == "2028-01-01" and task["tags"] == ["QQ", "作业"]

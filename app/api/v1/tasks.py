@@ -5,17 +5,17 @@ from calendar import monthrange
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser, DbSession
 from app.api.v1.workspace import owned_project
-from app.models import FocusSession, Suggestion
+from app.models import FocusSession, Suggestion, User
 from app.models.sync import new_id, successor
 from app.services.backups import protect
-from sqlalchemy import update
 from app.models.task import Task, TaskPriority, TaskStatus
 from app.schemas.task import (
+    PlanBatch,
     TaskCreate,
     TaskList,
     TaskRead,
@@ -24,6 +24,59 @@ from app.schemas.task import (
 )
 
 router = APIRouter(prefix="/tasks", tags=["任务"])
+
+
+def _interval(date, schedule):
+    if not schedule or not schedule["start"]:
+        return None
+    if not date:
+        raise HTTPException(422, "开始时间需要计划日期")
+    hour, minute = map(int, schedule["start"].split(":"))
+    start = date.toordinal() * 1440 + hour * 60 + minute
+    return start, start + schedule["minutes"]
+
+
+@router.post("/plan", summary="确认或撤销批量排程")
+async def update_plan(payload: PlanBatch, db: DbSession, current_user: CurrentUser):
+    edits = {c.id: c for c in payload.changes}
+    if len(edits) != len(payload.changes):
+        raise HTTPException(422, "任务重复")
+    # Even disjoint batches can compete for the same slot. Lock before reading the calendar.
+    if db.get_bind().dialect.name == "sqlite":
+        await db.execute(update(Task).where(
+            Task.owner_id == current_user.id, Task.id.in_(edits)
+        ).values(updated_at=Task.updated_at))
+    else:
+        await db.scalar(select(User.id).where(User.id == current_user.id).with_for_update())
+    rows = (await db.scalars(select(Task).where(
+        Task.owner_id == current_user.id, Task.deleted_at.is_(None), Task.status != "done",
+        or_(Task.id.in_(edits), Task.planned_date.is_not(None)),
+    ).order_by(Task.id).with_for_update())).all()
+    targets = {t.id:t for t in rows if t.id in edits}
+    stale = "任务或日程已变化，请刷新后重新排程"
+    if len(targets) != len(edits):
+        raise HTTPException(409, stale)
+    occupied = [slot for t in rows if t.id not in edits
+                and (slot := _interval(t.planned_date, t.schedule))]
+    for key, change in edits.items():
+        task = targets[key]
+        due = task.due_date
+        if due and not due.tzinfo:
+            due = due.replace(tzinfo=timezone.utc)
+        if (task.planned_date != change.before.planned_date or due != change.due_date
+                or task.schedule != change.before.model_dump()["schedule"]):
+            raise HTTPException(409, stale)
+        new = change.after.model_dump()
+        if (task.schedule or {}).get("alerts", []) != (new["schedule"] or {}).get("alerts", []):
+            raise HTTPException(422, "排程不能修改提醒")
+        slot = _interval(new["planned_date"], new["schedule"])
+        if slot:
+            if any(slot[0] < end and start < slot[1] for start, end in occupied):
+                raise HTTPException(409, "时段已占用，请重新排程")
+            occupied.append(slot)
+        await apply_changes(db, task, new)
+    await db.commit()
+    return {"changed": len(edits)}
 
 
 async def _get_owned_task(

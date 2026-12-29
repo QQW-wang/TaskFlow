@@ -28,7 +28,7 @@ final class Reminders {
         return true;
     }
 
-    static Reminders collect(Store store, long now) throws JSONException {
+    static Reminders collect(Store store, long now, int interval) throws JSONException {
         Reminders result = new Reminders();
         JSONArray tasks = store.list("task");
         for (int i = 0; i < tasks.length(); i++) {
@@ -41,8 +41,12 @@ final class Reminders {
             JSONObject schedule = task.optJSONObject("schedule");
             JSONArray extra = schedule == null ? new JSONArray() : schedule.getJSONArray("alerts");
             long latest = Long.MIN_VALUE;
-            for (int j = -1; j < extra.length(); j++) {
-                long time = due - (j < 0 ? task.getInt("reminder_minutes") : extra.getInt(j)) * 60000L;
+            // Three bounded, device-local follow-ups. One latest delivery after a long sleep.
+            int repeats = interval > 0 ? 3 : 0;
+            for (int j = -1; j < extra.length() + repeats; j++) {
+                int offset = j < 0 ? task.getInt("reminder_minutes") :
+                    j < extra.length() ? extra.getInt(j) : -interval * (j - extra.length() + 1);
+                long time = due - offset * 60000L;
                 if (time <= last || time <= snooze) continue;
                 if (time > now) result.next = Math.min(result.next, time);
                 else latest = Math.max(latest, time);

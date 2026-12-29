@@ -23,6 +23,7 @@ type Settings = {
   devices: Partial<Record<Kind, { expires: number; seen: number | null }>>
 }
 type Item = {
+  category?: string
   clear?: boolean
   split?: boolean
   repeat_rule?: string | null
@@ -78,6 +79,8 @@ const tab = ref('待确认'),
   device = ref<Kind>('windows')
 const title = ref(''),
   due = ref(''),
+  planned = ref(''),
+  reminder = ref<number | null>(null),
   priority = ref<Level>('medium'),
   editing = ref<Item>()
 const raw = ref(''),
@@ -164,11 +167,25 @@ const repeat = ref<string | null>(null)
 function change(row: Item) {
   return /取消|延期|改到|改为|推迟|改期|作废|撤回/.test(row.title)
 }
+function nearby(row: Item) {
+  return items.value
+    .filter(
+      (item) =>
+        item.source === row.source &&
+        item.id < row.id &&
+        Date.parse(row.received_at) >= Date.parse(item.received_at) &&
+        Date.parse(row.received_at) - Date.parse(item.received_at) <= 600000,
+    )
+    .slice(0, 2)
+}
 function related(row: Item) {
   return props.tasks
     .filter(
       (t) =>
-        !t.deleted_at && t.status !== 'done' && t.title.length >= 2 && row.title.includes(t.title),
+        !t.deleted_at &&
+        t.status !== 'done' &&
+        t.title.length >= 2 &&
+        (row.title.includes(t.title) || (row.title.length >= 4 && t.title.includes(row.title))),
     )
     .slice(0, 3)
 }
@@ -177,6 +194,8 @@ function start(row: Item) {
   editing.value = row
   title.value = row.title
   priority.value = row.priority
+  reminder.value = null
+  planned.value = row.planned_date ?? ''
   due.value = row.due_date ? local(row.due_date) : ''
 }
 function decide(row: Item, accept: boolean) {
@@ -187,6 +206,8 @@ function decide(row: Item, accept: boolean) {
           title: title.value.trim(),
           priority: priority.value,
           repeat_rule: repeat.value,
+          reminder_minutes: due.value ? reminder.value : null,
+          planned_date: planned.value || null,
           due_date: due.value ? new Date(due.value).toISOString() : null,
         }
       : { action: 'ignore' }
@@ -471,14 +492,22 @@ watch(tab, () => {
                 : ''
           }}
         </p>
-        <div v-if="row.state === 'pending' && change(row)">
-          <p class="danger">可能涉及变更，原任务未修改。确认加入会新建任务。</p>
+        <small v-if="row.category">分类建议 · {{ row.category }}</small>
+        <div v-if="row.state === 'pending' && (change(row) || editing?.id === row.id)">
+          <small v-for="item in nearby(row)" :key="item.id">
+            同一来源近 10 分钟 · {{ item.title }}
+          </small>
+          <p v-if="change(row)" class="danger">可能涉及变更，原任务未修改。确认加入会新建任务。</p>
           <button v-for="t in related(row)" @click="emit('edit', t)">
             核对原任务 · {{ t.title }}
           </button>
         </div>
         <form v-if="editing?.id === row.id" @submit.prevent="decide(row, true)">
-          <label v-if="row.planned_date || due">
+          <label>
+            计划执行日期
+            <input type="date" v-model="planned" />
+          </label>
+          <label v-if="planned">
             重复
             <select v-model="repeat">
               <option :value="null">不重复</option>
@@ -493,6 +522,15 @@ watch(tab, () => {
           <label>
             截止时间
             <input type="datetime-local" v-model="due" />
+          </label>
+          <label v-if="due">
+            {{ mobile ? '任务提醒' : '页面内提醒' }}
+            <select v-model="reminder">
+              <option :value="null">不提醒</option>
+              <option v-for="n in [0, 10, 30, 60, 1440]" :value="n">
+                {{ n ? '提前 ' + n + ' 分钟' : '到期时' }}
+              </option>
+            </select>
           </label>
           <label>
             优先级

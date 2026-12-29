@@ -3,6 +3,7 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { Play, Pause, RotateCcw, Timer } from '@lucide/vue'
 import { api, day, pad, type Session, type Task } from './data'
 import { report } from './planner'
+import { focusNow } from './focusNow'
 const props = defineProps<{
   tasks: Task[]
   sessions: Session[]
@@ -23,10 +24,20 @@ const dates = computed(() => {
     return { date: k, n: counts.get(k) || 0 }
   })
 })
-const week = computed(() => dates.value.slice(-7))
+const trend = ref<'n' | 'minutes'>('n')
+const selectedDay = ref(6)
+const week = computed(() => {
+  const minutes = new Map<string, number>()
+  for (const session of props.sessions) {
+    const key = day(session.finished_at)
+    minutes.set(key, (minutes.get(key) ?? 0) + session.minutes)
+  }
+  return dates.value.slice(-7).map((d) => ({ ...d, minutes: minutes.get(d.date) ?? 0 }))
+})
+const selected = computed(() => week.value[selectedDay.value])
 const period = ref(1)
 const summary = computed(() => report(props.tasks, props.sessions, props.now, period.value))
-const peak = computed(() => Math.max(1, ...week.value.map((x) => x.n)))
+const peak = computed(() => Math.max(1, ...week.value.map((x) => x[trend.value])))
 const focus = computed(() =>
   props.sessions
     .filter((s) => day(s.finished_at) === day(props.now))
@@ -39,6 +50,24 @@ const minutes = ref(25),
   task = ref<number | null>(null),
   saving = ref(false)
 let timer: number
+const suggestion = computed(() =>
+  props.mode === '专注' && !end.value && !saving.value && seconds.value === minutes.value * 60
+    ? focusNow(props.tasks, props.sessions, props.now)
+    : undefined,
+)
+function useSuggestion() {
+  const shown = suggestion.value
+  if (!shown) return
+  const current = focusNow(props.tasks, props.sessions, Date.now())
+  if (current?.t.id !== shown.t.id || current.minutes !== shown.minutes) {
+    emit('notify', '空档已变化，请稍后重新选择')
+    return
+  }
+  task.value = shown.t.id
+  minutes.value = shown.minutes
+  reset()
+  emit('notify', '已填入计时器，点击开始专注后计时')
+}
 function store() {
   localStorage.setItem(id, JSON.stringify([minutes.value, seconds.value, end.value, task.value]))
 }
@@ -153,14 +182,29 @@ watch(
         <p v-else>目前没有逾期任务。</p>
       </section>
       <section class="box">
-        <h2>近七天完成趋势</h2>
-        <div class="bars">
-          <div v-for="d in week">
-            <b>{{ d.n }}</b>
-            <i :style="{ height: (d.n / peak) * 130 + 'px' }"></i>
-            <small>{{ d.date.slice(-5) }}</small>
+        <header style="flex-wrap: wrap">
+          <h2>七日趋势</h2>
+          <div class="modes">
+            <button :aria-pressed="trend === 'n'" @click="trend = 'n'">完成量</button>
+            <button :aria-pressed="trend === 'minutes'" @click="trend = 'minutes'">专注分钟</button>
           </div>
+        </header>
+        <div class="bars">
+          <button
+            v-for="(d, i) in week"
+            :key="d.date"
+            :aria-pressed="selectedDay === i"
+            @click="selectedDay = i"
+            :aria-label="d.date + ' 完成 ' + d.n + ' 项，专注 ' + d.minutes + ' 分钟'"
+          >
+            <b>{{ d[trend] }}</b>
+            <i :style="{ height: (d[trend] / peak) * 120 + 'px' }"></i>
+            <small>{{ d.date.slice(-5) }}</small>
+          </button>
         </div>
+        <p role="status">
+          {{ selected.date }} · 完成 {{ selected.n }} 项 · 专注 {{ selected.minutes }} 分钟
+        </p>
       </section>
       <section class="box">
         <header>
@@ -187,6 +231,16 @@ watch(
         番茄专注
       </h2>
       <p>今天已专注 {{ focus }} 分钟</p>
+      <div
+        v-if="suggestion && (task !== suggestion.t.id || minutes !== suggestion.minutes)"
+        class="focus-tip"
+      >
+        <strong>现在适合做 · {{ suggestion.t.title }}</strong>
+        <small>{{ suggestion.reason }}</small>
+        <button class="accent" @click="useSuggestion">
+          填入计时器 · {{ suggestion.minutes }} 分钟
+        </button>
+      </div>
       <select aria-label="关联任务" v-model="task" :disabled="!!end || saving">
         <option :value="null">自由专注</option>
         <option v-for="t in tasks" :value="t.id">{{ t.title }}</option>

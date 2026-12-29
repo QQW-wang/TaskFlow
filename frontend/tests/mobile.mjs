@@ -7,6 +7,7 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import { join, resolve, delimiter } from 'node:path'
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
+import { unseal } from '../src/archive.ts'
 
 const tmp = resolve('.tmp/mobile-tests')
 mkdirSync(tmp, { recursive: true })
@@ -35,17 +36,37 @@ execFileSync(jdk('javac'), [
     'ListenerLink',
     'SyncData',
     'Backup',
+    'PortableBackup',
     'SyncPeer',
+    'UpgradeReview',
   ].map((name) => 'android/mobile/src/' + name + '.java'),
   'android/mobile/test/Driver.java',
   'android/mobile/test/ListenerLinkTest.java',
+  'android/mobile/test/UpgradeReviewTest.java',
 ])
 execFileSync(jdk('java'), ['-ea', '-cp', tmp, 'local.taskflow.mobile.ListenerLinkTest'], {
   stdio: 'inherit',
 })
-execFileSync(jdk('jar'), ['xf', resolve('dist/TaskFlow-Mobile-2.6.apk'), 'assets/mobile.html'], {
-  cwd: tmp,
-})
+const manifest = readFileSync('android/mobile/AndroidManifest.xml', 'utf8')
+const version = manifest.match(/android:versionName="([\d.]+)"/)[1]
+execFileSync(
+  jdk('java'),
+  [
+    '-ea',
+    '-cp',
+    tmp,
+    'local.taskflow.mobile.UpgradeReviewTest',
+    resolve(`dist/TaskFlow-Mobile-${version}.apk`),
+  ],
+  { stdio: 'inherit' },
+)
+execFileSync(
+  jdk('jar'),
+  ['xf', resolve(`dist/TaskFlow-Mobile-${version}.apk`), 'assets/mobile.html'],
+  {
+    cwd: tmp,
+  },
+)
 const html = readFileSync(join(tmp, 'assets/mobile.html'), 'utf8')
 const driver = spawn(
   jdk('java'),
@@ -88,7 +109,20 @@ async function api(...args) {
 }
 async function logic() {
   await api('create')
+  const password = '虚构🌙' + crypto.randomUUID()
+  assert((await request('seal', 'POST', { password })).error)
+  const last = Date.parse('2027-01-02T15:50:00Z')
+  assert.equal(await api('due', 'POST', { last, now: last + 1 }), false)
+  assert.equal(await api('due', 'POST', { last, now: last + 600000 }), true)
+  for (const [failures, minutes] of [0, 1, 2, 4, 8, 15, 15].entries())
+    assert.equal(await api('retry', 'POST', { failures }), minutes * 60000)
   const parse = (text) => api('parse', 'POST', { text, received: '2026-12-31T10:31:00Z' })
+  assert.equal((await parse('请二十五分钟后参加会议')).due_date, '2026-12-31T10:56:00Z')
+  const relative = await parse('请半小时后提交作业')
+  assert.equal(relative.category, '作业')
+  assert.equal(relative.clear, false)
+  assert.equal(relative.due_date, '2026-12-31T11:01:00Z')
+  assert.equal((await parse('请明天30分钟后开会')).due_date, null)
   assert.equal((await parse('请大家明天下午三点半前提交实验报告')).due_date, '2027-01-01T07:30:00Z')
   assert.equal((await parse('请下周一上午10:20开会')).planned_date, '2027-01-04')
   assert.equal((await parse('请每周一上午10:20开会')).repeat_rule, 'weekly')
@@ -121,6 +155,12 @@ async function logic() {
     subtasks: [{ title: '习题', done: true }],
   })
   const task = '/tasks/' + t.id
+  const beforeInspect = db.prepare('SELECT * FROM sync_map').all()
+  const pending = await api('pending')
+  assert.equal(pending.added, 2)
+  assert.equal(pending.task, 1)
+  assert.equal(pending.project, 1)
+  assert.deepEqual(db.prepare('SELECT * FROM sync_map').all(), beforeInspect)
   for (const status of ['done', 'in_progress', 'done']) await api(task, 'PATCH', { status })
   const [next, prev] = await api('/tasks')
   assert.equal((await api('/tasks')).length, 2)
@@ -128,6 +168,13 @@ async function logic() {
   assert.equal(next.subtasks[0].done, false)
   assert.equal(prev.previous_status, 'in_progress')
   assert.equal(prev.subtasks[0].done, true)
+  const file = await api('seal', 'POST', { password })
+  assert(!file.includes('复习'))
+  await assert.rejects(unseal(file, password + 'x'))
+  const opened = await unseal(file, password)
+  assert.deepEqual(opened.records, (await api('/backups/current')).records)
+  const upgradePoint = await api('upgradePoint', 'POST')
+  assert.deepEqual((await api('/backups/' + upgradePoint)).records, opened.records)
   assert((await request(task, 'PATCH', { title: '  ' })).error)
   for (let i = 0; i < 9; i++) await api('/backups/save', 'POST')
   const saved = await api('/backups')
@@ -220,7 +267,54 @@ async function logic() {
   assert.equal(upcoming.length, 1)
   assert.deepEqual(upcoming[0].schedule, r.schedule)
   assert(!JSON.stringify(await api('/backups/current')).includes('reminded_at'))
+  const overdue = await api('/tasks', 'POST', {
+    title: '追踪提醒',
+    reminder_minutes: 0,
+    due_date: deadline,
+  })
+  const follow = (minutes) =>
+    api('alarms', 'POST', { now: Date.parse(deadline) + minutes * 60000, interval: 15 })
+  assert.equal((await follow(0)).next, Date.parse(deadline) + 900000)
+  assert.equal((await follow(31)).count, 1)
+  assert.equal((await follow(31)).count, 0)
+  assert.equal((await follow(45)).count, 1)
+  assert.equal((await follow(61)).count, 0)
+  await api('/tasks/' + overdue.id, 'DELETE')
   console.log('Mobile Java + SQLite OK')
+  await api('/qq/settings', 'PUT', { sources: ['样例群'], mode: 'smart' })
+  assert.equal(await event('请半小时后提交作业', '样例群'), 'pending')
+  const [suggestion] = await api('/qq/inbox')
+  await api('/qq/inbox/' + suggestion.id, 'POST', {
+    action: 'accept',
+    title: '提交作业',
+    priority: 'medium',
+    planned_date: '2028-01-01',
+    due_date: deadline,
+    reminder_minutes: 25,
+  })
+  const [accepted] = await api('/tasks')
+  assert.deepEqual(accepted.tags, ['QQ', '作业'])
+  assert.equal(accepted.planned_date, '2028-01-01')
+  assert.equal(accepted.reminder_minutes, 25)
+  assert((await request('/tasks/' + accepted.id, 'PATCH', { reminder_minutes: 10081 })).error)
+  console.log('QQ review, independent plan and reminder OK')
+  return opened
+}
+async function reinstall(archive) {
+  // Simulate a new installation using only this test's in-memory SQLite connection.
+  db.exec(
+    'DELETE FROM entries; DELETE FROM sync_map; DELETE FROM backup_parts; DELETE FROM backups; DELETE FROM qq_seen',
+  )
+  const restore = () => api('/backups/restore', 'POST', { archive, mode: 'merge' })
+  assert.equal((await restore()).changed, archive.records.length)
+  assert.equal((await restore()).changed, 0)
+  const tasks = await api('/tasks')
+  const [project] = await api('/projects')
+  assert.equal(tasks.length, 2)
+  assert(tasks.every((t) => t.project_id === project.id))
+  assert.equal(tasks.filter((t) => t.status === 'done').length, 1)
+  assert.equal((await api('/qq/settings')).sources.length, 0)
+  console.log('Portable backup and clean-install recovery OK')
 }
 async function captureTests() {
   // Upgrade existing v1 and v2 databases without rewriting local entries.
@@ -238,6 +332,16 @@ async function captureTests() {
   assert(mapping.length > 0)
   db.exec('DROP TABLE backup_parts; DROP TABLE backups')
   await api('upgrade', 'POST', { from: 3 })
+  const history = await api('/backups/save', 'POST')
+  db.exec('DROP INDEX visible_entries')
+  await api('upgrade', 'POST', { from: 4 })
+  assert.equal((await api('/backups'))[0].id, history.id)
+  const plan = db
+    .prepare(
+      "EXPLAIN QUERY PLAN SELECT id,body FROM entries WHERE kind=? AND state!='ignored' ORDER BY id DESC",
+    )
+    .all('task')
+  assert(plan.some((r) => r.detail.includes('visible_entries')))
   assert.deepEqual(db.prepare('SELECT * FROM sync_map').all(), mapping)
   assert.deepEqual(db.prepare('SELECT * FROM entries ORDER BY id').all(), before)
   db.exec('DELETE FROM entries; DELETE FROM qq_seen')
@@ -334,31 +438,77 @@ async function ui() {
       JSON.stringify(await request(path, method, JSON.parse(data))),
     )
     await page.addInitScript(() => {
-      const state = { granted: false, phase: 'idle', stage: 'initial', android: '13', vivo: true }
+      const state = {
+        granted: false,
+        phase: 'idle',
+        stage: 'initial',
+        android: '13',
+        brand: 'iQOO',
+      }
       window.setListener = (patch) => {
         Object.assign(state, patch)
         window.dispatchEvent(new Event('taskflow-resume'))
       }
+      const backup = { busy: false, selected: false, folder: false, pc: false }
       window.TaskFlowMobile = {
+        backupStatus: () => JSON.stringify(backup),
+        backupCommand: (action, raw) => {
+          if (action === 'check') {
+            window.checked = true
+            return
+          }
+          if (action === 'enable') {
+            const config = JSON.parse(raw)
+            Object.assign(backup, { folder: config.folder, pc: config.pc, savedFolder: Date.now() })
+          }
+          if (action === 'stop')
+            Object.assign(backup, { folder: false, pc: false, selected: false })
+        },
         backupFile: (kind, text) => {
+          if (kind === 'tree') Object.assign(backup, { selected: true, directory: '测试目录' })
+          if (kind === 'apk') return window.taskFlowFile('安装包签名不同，已停止更新', '')
           if (kind === 'tfbackup') window.testFile = text
           window.taskFlowFile('', kind === 'read' ? window.testFile : '')
         },
         syncStatus: () => JSON.stringify(sync),
         syncCommand: (action, input) => {
+          delete sync.pending
+          if (action === 'inspect') {
+            sync.pending = {
+              added: 3,
+              edited: 1,
+              removed: 1,
+              task: 4,
+              project: 1,
+              focus: 0,
+              trash: 1,
+              checked: Date.now(),
+            }
+          }
           if (action === 'pair') Object.assign(sync, { paired: true, account: '同步测试' })
           if (action === 'run') {
             if (!sync.last) Object.assign(sync, { last: Date.now(), revision: 1 })
-            else
+            else if (JSON.parse(input).test === 'pc' && JSON.parse(input).removed === 'phone') {
+              sync.conflicts[1].ticket = 'changed'
+              sync.conflicts[1].phone.title = '本机再次编辑'
+            } else
               sync.conflicts =
-                JSON.parse(input).test === 'pc'
+                JSON.parse(input).test === 'pc' && JSON.parse(input).changed === 'phone'
                   ? []
                   : [
                       {
                         ticket: 'test',
+                        ordinary: true,
                         kind: 'task',
                         phone: { title: '手机版本' },
                         pc: { title: '电脑版本' },
+                      },
+                      {
+                        ticket: 'removed',
+                        kind: 'task',
+                        phone: { title: '保留任务' },
+                        pc: null,
+                        ordinary: false,
                       },
                     ]
           }
@@ -366,6 +516,10 @@ async function ui() {
           if (action === 'auto') sync.auto = input === 'on'
         },
         request: window.nativeCall,
+        overdueInterval: () => 0,
+        setOverdueInterval: (value) => {
+          window.overdue = value
+        },
         remindersEnabled: () => false,
         manageReminders: () => {},
         listenerStatus: () => JSON.stringify(state),
@@ -388,20 +542,73 @@ async function ui() {
       if (await page.locator('.toast').isVisible()) await btn('关闭提示')
     }
     await page.goto(url)
+    await btn('从备份恢复')
+    await page.getByText('选择以前导出的', { exact: false }).waitFor()
+    assert(await page.evaluate(() => window.checked))
+    await btn('关闭')
+    await btn('关闭恢复引导')
     await dock('我的')
+    await page.getByLabel('逾期追加提醒').selectOption('30')
+    assert.equal(await page.evaluate(() => window.overdue), 30)
     await page.locator('dialog').getByText('跨端同步').click()
+    await btn('查看本机待同步变更')
+    await page.getByText('本机待同步 5 条').waitFor()
+    await page.getByText('1 项任务在回收站', { exact: false }).waitFor()
     await page.getByLabel('电脑配对码').fill('synthetic')
     await btn('配对电脑')
     await btn('确认合并并同步')
     await page.getByRole('checkbox').check()
     await btn('立即同步')
-    await page.getByText('保留电脑版本').click()
+    await btn('普通修改选手机（1）')
+    await btn('重置选择')
+    assert(await page.getByRole('button', { name: '确认选择并同步' }).isDisabled())
+    await btn('普通修改选电脑（1）')
+    assert(await page.getByRole('button', { name: '确认选择并同步' }).isDisabled())
+    await page
+      .locator('.decision')
+      .filter({ hasText: '永久删除' })
+      .getByText('保留手机版本')
+      .click()
     await btn('确认选择并同步')
+    await page.getByText('冲突已更新', { exact: false }).waitFor()
+    await page.getByLabel('只看未选项', { exact: false }).check()
+    assert.equal(await page.locator('.decision').count(), 1)
+    await page
+      .locator('.decision')
+      .filter({ hasText: '本机再次编辑' })
+      .getByText('保留手机版本')
+      .click()
+    await btn('确认选择并同步')
+    await page.getByRole('button', { name: '立即同步' }).waitFor()
     await btn('断开连接并保留本机数据')
     await page.getByLabel('电脑配对码').waitFor()
     await snap('sync')
     await btn('关闭')
     await closeToast()
+    for (const title of ['练习甲', '练习乙']) {
+      await page.locator('.quick input').fill(title)
+      await page.locator('.quick input').press('Enter')
+      await page.locator('.task strong').getByText(title).waitFor()
+      await closeToast()
+    }
+    await page.locator('.plan summary').click()
+    await btn('生成排程预览')
+    // Late in the day, moving today's tasks to tomorrow requires explicit selection.
+    for (const name of ['练习甲', '练习乙'])
+      await page.locator('.assistant .pick').filter({ hasText: name }).locator('input').check()
+    await page.getByRole('button', { name: /确认安排 2 项/ }).click()
+    await page.getByText('已安排 2 项任务').waitFor()
+    await btn('撤销')
+    await page.getByText('已撤销本批排程').waitFor()
+    await closeToast()
+    await page.locator('.plan summary').click()
+    await dock('我的')
+    await btn('番茄专注')
+    await btn('填入计时器 · 25 分钟')
+    assert.match(await page.getByLabel('关联任务').locator('option:checked').innerText(), /练习/)
+    assert(await page.getByRole('button', { name: '开始专注' }).isVisible())
+    await closeToast()
+    await dock('今天')
     await page.locator('.quick input').fill('离线阅读')
     await page.locator('.quick input').press('Enter')
     await page.locator('.task strong').getByText('离线阅读').waitFor()
@@ -412,14 +619,34 @@ async function ui() {
     await closeToast()
     await page.locator('.plan summary').click()
     await page.getByText('至 09:50').waitFor()
+    await btn('生成排程预览')
+    await page.locator('.assistant .day').first().waitFor()
     await snap('planner')
+    await page.locator('.assistant').getByRole('button', { name: '取消' }).click()
     await page.locator('.plan summary').click()
     await dock('我的')
     await page.locator('dialog').getByText('数据安全中心').click()
     await btn('立即备份')
     await page.getByText('已创建手动备份').waitFor()
     await snap('safety')
+    await btn('自动备份')
+    await btn('选择备份目录')
+    await page.getByText('已选目录 · 测试目录').waitFor()
+    await page.getByLabel('自动备份密码').fill('temporary-pass')
+    await page.getByLabel('再次输入密码').fill('temporary-wrong')
+    await btn('开启并立即备份')
+    await page.getByText('两次密码不一致').waitFor()
+    await page.getByLabel('再次输入密码').fill('temporary-pass')
+    await snap('backup-setup')
+    await btn('开启并立即备份')
+    await page.getByText('自动备份已开启').waitFor()
+    await snap('backup-active')
+    await btn('关闭并移除本机授权')
+    await page.getByText('选择备份目录').waitFor()
     await btn('设备诊断')
+    await page.getByText('核对新旧版本和 SHA-256', { exact: false }).waitFor()
+    await btn('选择新版安装包')
+    await page.getByText('安装包签名不同，已停止更新').waitFor()
     await page.getByText('系统后台限制').waitFor()
     await btn('备份与恢复')
     await btn('加密导出')
@@ -431,6 +658,7 @@ async function ui() {
     await btn('导入备份')
     await page.getByLabel('备份密码').fill(pass)
     await btn('解密并预览')
+    await page.getByText('保留本机差异', { exact: false }).waitFor()
     await btn('确认恢复')
     await page.getByText('没有需要补回的记录').waitFor()
     await btn('关闭')
@@ -460,6 +688,9 @@ async function ui() {
     await page.locator('.chat-row').nth(1).waitFor()
     await btn('开启通知使用权')
     await page.getByText('监听已连接').waitFor()
+    await page.locator('.listener summary').click()
+    await page.getByText('系统省电模式 · 无法读取').waitFor()
+    await page.locator('.listener summary').click()
     const update = (patch) => page.evaluate((p) => window.setListener(p), patch)
     await update({ phase: 'timeout', stage: 'initial', attempts: 2 })
     await page.getByText('监听连接超时').waitFor()
@@ -467,6 +698,13 @@ async function ui() {
     assert.equal(await page.getByText('等候 QQ 新通知').count(), 0)
     await page.waitForTimeout(250)
     await snap('listener-timeout')
+    await update({ brand: 'Redmi', restricted: true, exempt: false, powerSave: true })
+    await page.getByText('小米 / Redmi / POCO').waitFor()
+    await page.getByText('系统省电模式 · 已开启').waitFor()
+    await page.getByText('电池优化豁免 · 未豁免').waitFor()
+    await update({ brand: 'other', restricted: false, lastDisconnect: Date.now() })
+    await page.getByText('通用安卓设置').waitFor()
+    await page.getByText('监听最近断开', { exact: false }).waitFor()
     await btn('应用信息')
     assert(await page.evaluate(() => window.appInfoOpened))
     await btn('修复监听')
@@ -510,8 +748,11 @@ async function ui() {
     await page.locator('.drawer').waitFor({ state: 'detached' })
     for (const width of [320, 375, 768]) {
       await page.setViewportSize({ width, height: 810 })
-      for (const mode of ['看板', '日历', '列表']) {
+      for (const mode of ['看板', '四象限', '日历', '周视图', '月视图', '列表']) {
         await btn(mode)
+        if (mode === '周视图') assert.equal(await page.locator('.daypick').count(), 7)
+        if (mode === '月视图') assert.equal(await page.locator('.daypick').count(), 42)
+        if (mode === '四象限') assert.equal(await page.locator('.quadrants article').count(), 4)
         assert(
           await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
           width + mode,
@@ -529,8 +770,9 @@ async function ui() {
   }
 }
 try {
-  await logic()
+  const archive = await logic()
   await captureTests()
+  await reinstall(archive)
   if (!process.argv.includes('--core-only')) await ui()
 } finally {
   driver.stdin.end()

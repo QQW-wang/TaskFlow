@@ -79,6 +79,8 @@ async def read(key: int, db: DbSession, user: CurrentUser):
         raise HTTPException(404, "备份不存在")
     if sha256(item.payload.encode()).hexdigest() != item.checksum:
         raise HTTPException(409, "备份校验失败")
+    if item.reason == "phone":
+        return {"encrypted": item.payload}
     return json.loads(item.payload)
 
 

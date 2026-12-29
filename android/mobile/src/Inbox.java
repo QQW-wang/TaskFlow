@@ -59,6 +59,8 @@ final class Inbox {
     private static void attach(Store store, JSONObject item) throws JSONException {
         JSONObject data = new JSONObject(item.toString()).put("tags", new JSONArray().put("QQ"))
             .put("description", "来自 QQ · " + item.getString("source"));
+        String category = Rules.category(item.getString("title"));
+        if (!category.isEmpty()) data.getJSONArray("tags").put(category);
         item.put("task_id", Tasks.write(store, null, data).getLong("id"));
     }
 
@@ -158,8 +160,13 @@ final class Inbox {
         if (!item.isNull("due_date"))
             item.put("planned_date", Instant.parse(item.getString("due_date")).atOffset(Rules.CHINA)
                 .toLocalDate().toString());
+        if (!item.isNull("due_date") && !data.isNull("reminder_minutes"))
+            item.put("reminder_minutes", data.get("reminder_minutes"));
+        if (data.has("planned_date")) item.put("planned_date", data.get("planned_date"));
+        if (item.isNull("planned_date")) item.remove("repeat_rule");
         if (data.has("repeat_rule") && !item.isNull("planned_date"))
             item.put("repeat_rule", data.get("repeat_rule"));
+        item.put("category", Rules.category(item.getString("title")));
         attach(store, item);
         return store.save("inbox", item);
     }

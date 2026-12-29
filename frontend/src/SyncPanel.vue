@@ -4,6 +4,7 @@ import { Monitor, Smartphone, RefreshCw, ShieldCheck } from '@lucide/vue'
 import QrcodeVue from 'qrcode.vue'
 import { api, mobile, states, levels } from './data'
 import type { Conflict, SyncState } from './sync'
+import { fillOrdinary, needsReview } from './conflicts'
 
 const props = defineProps<{ state?: SyncState }>()
 const emit = defineEmits<{ command: [string, string?]; refresh: [] }>()
@@ -12,8 +13,26 @@ const code = ref(''),
   busy = ref(false),
   copied = ref(false)
 const choices = ref<Record<string, string>>({})
+const pendingOnly = ref(false)
+const changed = ref(false)
 const conflicts = computed(() => props.state?.conflicts || [])
-const ready = computed(() => conflicts.value.every((c) => choices.value[c.ticket]))
+const remaining = computed(() => pending.value.length)
+const ready = computed(() => remaining.value === 0)
+const pending = computed(() => conflicts.value.filter((c) => !choices.value[c.ticket]))
+const ordinary = computed(() => pending.value.filter((c) => !needsReview(c)).length)
+const phoneCount = computed(
+  () => conflicts.value.filter((c) => choices.value[c.ticket] === 'phone').length,
+)
+watch(conflicts, (rows) => {
+  const active = new Set(rows.map((r) => r.ticket))
+  if (!rows.length) changed.value = false
+  if (rows.length < 2) pendingOnly.value = false
+  for (const key of Object.keys(choices.value)) {
+    if (active.has(key)) continue
+    delete choices.value[key]
+    if (rows.length) changed.value = true
+  }
+})
 const last = computed(() => (mobile ? props.state?.last : (props.state?.seen || 0) * 1000))
 let expiry: number
 function hide() {
@@ -132,7 +151,9 @@ function detail(c: Conflict, side: 'phone' | 'pc') {
         <strong>
           {{
             state?.busy
-              ? '正在连接电脑…'
+              ? state.inspecting
+                ? '正在统计本机变更…'
+                : '正在连接电脑…'
               : state?.paired
                 ? mobile
                   ? '已配对 · ' + state.account
@@ -151,6 +172,34 @@ function detail(c: Conflict, side: 'phone' | 'pc') {
       名单和待确认建议留在各自设备。
     </p>
     <template v-if="mobile">
+      <button :disabled="state?.busy" @click="emit('command', 'inspect')">
+        {{ state?.pending ? '刷新本机待同步统计' : '查看本机待同步变更' }}
+      </button>
+      <section v-if="state?.pending" class="decision" role="status">
+        <strong>
+          本机待同步 {{ state.pending.added + state.pending.edited + state.pending.removed }} 条
+        </strong>
+        <p>
+          新增 {{ state.pending.added }} · 修改 {{ state.pending.edited }} · 删除标记
+          {{ state.pending.removed }}
+        </p>
+        <p>
+          任务 {{ state.pending.task }} · 项目 {{ state.pending.project }} · 专注
+          {{ state.pending.focus }}
+        </p>
+        <small v-if="state.pending.trash || state.pending.removed" class="danger">
+          变更中有 {{ state.pending.trash }} 项任务在回收站，{{
+            state.pending.removed
+          }}
+          条删除标记。同步前建议导出加密备份。
+        </small>
+        <small>
+          {{
+            new Date(state.pending.checked).toLocaleString()
+          }}
+          的本机统计。未连接电脑检查，实际结果取决于两端变更和冲突选择。
+        </small>
+      </section>
       <template v-if="state?.paired">
         <p v-if="!last">
           请核对电脑账号。首次同步会合并两端记录，此后删除和恢复也会同步。此手机的记录将绑定到该账号。
@@ -166,11 +215,55 @@ function detail(c: Conflict, side: 'phone' | 'pc') {
         </label>
         <template v-if="conflicts.length">
           <strong class="danger">{{ conflicts.length }} 处冲突 · 请选择要保留的版本</strong>
-          <p>本次同步已暂停。确认后，所选版本会应用到两端。</p>
-          <div v-for="c in conflicts" :key="c.ticket" class="decision">
+          <p v-if="changed" role="alert">冲突已更新，请复核变动项。仍有效的选择已保留。</p>
+          <p role="status">
+            还有 {{ remaining }} 处未选择，其中 {{ remaining - ordinary }} 处需逐条核对。 已选手机
+            {{ phoneCount }} 处，电脑 {{ conflicts.length - remaining - phoneCount }} 处。
+            确认后整条记录会应用到两端。可先在数据安全中心导出加密备份。
+          </p>
+          <template v-if="ordinary">
+            <small>仅填入未选择的标题、备注、优先级或标签冲突，可逐条改选。</small>
+            <button
+              :disabled="state.busy"
+              @click="choices = fillOrdinary(conflicts, choices, 'phone')"
+            >
+              普通修改选手机（{{ ordinary }}）
+            </button>
+            <button
+              :disabled="state.busy"
+              @click="choices = fillOrdinary(conflicts, choices, 'pc')"
+            >
+              普通修改选电脑（{{ ordinary }}）
+            </button>
+          </template>
+          <button
+            v-if="remaining < conflicts.length"
+            class="accent"
+            :disabled="state.busy"
+            @click="choices = {}"
+          >
+            重置选择
+          </button>
+          <label v-if="conflicts.length > 1" class="inline">
+            <input type="checkbox" v-model="pendingOnly" :disabled="state.busy" />
+            只看未选项（{{ remaining }}）
+          </label>
+          <small v-if="pendingOnly && ready">已全部选择，取消筛选可复核全部记录。</small>
+          <div
+            v-for="c in pendingOnly && conflicts.length > 1 ? pending : conflicts"
+            :key="c.ticket"
+            class="decision"
+          >
+            <strong v-if="needsReview(c)" class="danger">{{ needsReview(c) }} · 请逐条核对</strong>
             <label v-for="side in ['phone', 'pc'] as const" :key="side">
               <span class="inline">
-                <input type="radio" :name="c.ticket" v-model="choices[c.ticket]" :value="side" />
+                <input
+                  type="radio"
+                  :name="c.ticket"
+                  v-model="choices[c.ticket]"
+                  :value="side"
+                  :disabled="state.busy"
+                />
                 保留{{ side === 'phone' ? '手机' : '电脑' }}版本
               </span>
               <small>{{ detail(c, side) }}</small>

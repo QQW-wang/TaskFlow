@@ -1,13 +1,17 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, shallowRef, computed, onMounted, onUnmounted } from 'vue'
 import { ArchiveRestore, ShieldCheck, Download, Trash2 } from '@lucide/vue'
 import { api, mobile } from './data'
-import { validate, seal, unseal, csv, subset, type Archive } from './archive'
+import { compareArchive, validate, seal, unseal, csv, subset, type Archive } from './archive'
 import type { SyncState } from './sync'
-const props = defineProps<{ state?: SyncState }>()
+import AutoBackup from './AutoBackup.vue'
+import { powerRows } from './device'
+const props = defineProps<{ state?: SyncState; initialImport?: boolean; initialAuto?: boolean }>()
 const emit = defineEmits<{ restored: []; sync: []; listener: [] }>()
 type Point = { id: number; reason: string; created: number; tasks: number }
 const labels: Record<string, string> = {
+  upgrade: '升级前',
+  phone: '手机加密副本',
   manual: '手动备份',
   daily: '每日备份',
   restore: '恢复前',
@@ -19,18 +23,29 @@ const points = ref<Point[]>([]),
   busy = ref(false),
   notice = ref(''),
   error = ref(''),
-  action = ref(''),
+  action = ref(props.initialImport ? 'import' : ''),
+  copyId = ref(0),
   password = ref(''),
   again = ref(''),
   scope = ref('all'),
   mode = ref('merge'),
   confirm = ref(false),
-  preview = ref<Archive>(),
+  baseline = shallowRef<Archive>(),
+  preview = shallowRef<Archive>(),
   removeId = ref(0),
   input = ref<HTMLInputElement>(),
   file = ref<File>()
-const tab = ref('备份与恢复')
+const tab = ref(props.initialAuto ? '自动备份' : '备份与恢复')
 const selected = computed(() => preview.value && subset(preview.value, scope.value))
+const difference = computed(
+  () => baseline.value && selected.value && compareArchive(baseline.value, selected.value),
+)
+async function showPreview(archive: Archive) {
+  const local = await api<Archive>('/backups/current')
+  reset('preview')
+  baseline.value = local
+  preview.value = archive
+}
 function switchTab(name: string) {
   reset()
   tab.value = name
@@ -45,9 +60,11 @@ function resetMode() {
   confirm.value = false
 }
 function reset(which = '') {
+  copyId.value = 0
   action.value = which
   notice.value = error.value = password.value = again.value = ''
   preview.value = undefined
+  baseline.value = undefined
   scope.value = 'all'
   mode.value = 'merge'
   confirm.value = false
@@ -91,6 +108,20 @@ async function saveFile(kind: string, content: string) {
     window.setTimeout(() => URL.revokeObjectURL(a.href), 30000)
   }
 }
+async function copyText(id: number) {
+  return (await api<{ encrypted: string }>('/backups/' + id)).encrypted
+}
+function openCopy(id: number) {
+  reset('encrypted')
+  copyId.value = id
+}
+function updateApp() {
+  reset()
+  void run(async () => {
+    notice.value = await native('apk')
+    await list()
+  })
+}
 async function execute() {
   if (action.value === 'export') {
     if (password.value !== again.value) throw Error('两次密码不一致')
@@ -102,14 +133,27 @@ async function execute() {
     await saveFile('csv', csv(await api<Archive>('/backups/current')))
     reset()
     notice.value = '任务表格已导出'
-  } else if (action.value === 'import') {
-    if (!mobile && (!file.value || file.value.size > 18 * 1024 * 1024))
+  } else if (action.value === 'import' || action.value === 'encrypted') {
+    if (!copyId.value && !mobile && (!file.value || file.value.size > 18 * 1024 * 1024))
       throw Error('请选择不超过 18 MiB 的备份文件')
-    const text = mobile ? await native('read') : await file.value!.text()
+    const text = copyId.value
+      ? await copyText(copyId.value)
+      : mobile
+        ? await native('read')
+        : await file.value!.text()
     const archive = await unseal(text, password.value)
-    reset('preview')
-    preview.value = archive
+    await showPreview(archive)
   } else if (action.value === 'preview' && selected.value) {
+    if (mode.value === 'replace') {
+      if (!confirm.value || !baseline.value || scope.value !== 'all') return
+      const local = await api<Archive>('/backups/current')
+      const diff = compareArchive(baseline.value, local)
+      if (diff.added || diff.changed || diff.outside) {
+        baseline.value = local
+        confirm.value = false
+        throw Error('预览期间本机数据已变化，已刷新对比，请重新核对后确认。')
+      }
+    }
     const result = await api<{ changed: number }>('/backups/restore', 'POST', {
       mode: mode.value,
       archive: selected.value,
@@ -129,8 +173,7 @@ async function execute() {
 function view(id: number) {
   reset()
   void run(async () => {
-    preview.value = validate(await api<Archive>('/backups/' + id))
-    action.value = 'preview'
+    await showPreview(validate(await api<Archive>('/backups/' + id)))
   })
 }
 const diagnostics = ref<[string, string][]>([])
@@ -153,10 +196,7 @@ function inspect() {
             ? '连接中'
             : '未连接',
       ],
-      [
-        '系统后台限制',
-        s.restricted === undefined ? '无法读取' : s.restricted ? '已限制' : '未检测到限制',
-      ],
+      ...powerRows(s),
       ['任务通知权限', app.remindersEnabled() ? '已开启' : '未开启'],
     )
   } else
@@ -186,7 +226,7 @@ onUnmounted(() => {
   <div class="safety">
     <div class="modes">
       <button
-        v-for="name in ['备份与恢复', '设备诊断']"
+        v-for="name in mobile ? ['备份与恢复', '自动备份', '设备诊断'] : ['备份与恢复', '设备诊断']"
         :disabled="busy"
         :aria-pressed="tab === name"
         @click="switchTab(name)"
@@ -194,7 +234,23 @@ onUnmounted(() => {
         {{ name }}
       </button>
     </div>
-    <template v-if="tab === '设备诊断'">
+    <AutoBackup
+      v-if="tab === '自动备份'"
+      :state="state"
+      :pick="native"
+      @sync="emit('sync')"
+      @changed="inspect"
+    />
+    <template v-else-if="tab === '设备诊断'">
+      <section class="intro" v-if="mobile">
+        <b>TaskFlow · 本地升级</b>
+        <p>
+          请先导出外部备份，再选择来源可信的新版
+          APK。核对新旧版本和 SHA-256 后，点「备份并继续」创建升级前快照，再由系统确认安装。
+          取消核对不会创建快照。快照只能恢复数据，不能降级应用。
+        </p>
+        <button class="accent" :disabled="busy" @click="updateApp">选择新版安装包</button>
+      </section>
       <section class="line" v-for="[label, value] in diagnostics">
         <span>{{ label }}</span>
         <strong>{{ value }}</strong>
@@ -257,20 +313,37 @@ onUnmounted(() => {
         <button @click="reset('csv')">导出 CSV</button>
       </div>
       <h3>历史备份 · {{ points.length }}</h3>
+      <small v-if="!mobile">
+        已配对手机可在「自动备份」中发送加密副本。这里保留最近 7
+        份，解密预览后可恢复，也可下载到手机。
+      </small>
       <section v-for="p in points" :key="p.id" class="line">
         <div>
-          <b>{{ labels[p.reason] }} · {{ p.tasks }} 项任务</b>
+          <b>{{ labels[p.reason] }}{{ p.reason === 'phone' ? '' : ' · ' + p.tasks + ' 项任务' }}</b>
           <br />
           <small>{{ new Date(p.created).toLocaleString() }}</small>
         </div>
-        <button class="accent" :disabled="busy" @click="view(p.id)">预览</button>
+        <template v-if="p.reason === 'phone'">
+          <button class="accent" :disabled="busy" @click="openCopy(p.id)">解密</button>
+          <button
+            :disabled="busy"
+            @click="run(async () => saveFile('tfbackup', await copyText(p.id)))"
+          >
+            下载
+          </button>
+        </template>
+        <button v-else class="accent" :disabled="busy" @click="view(p.id)">预览</button>
         <button aria-label="删除此备份" :disabled="busy" @click="askDelete(p.id)">
           <Trash2 />
         </button>
       </section>
     </template>
     <form v-else @submit.prevent="run(execute)">
-      <template v-if="action === 'export' || action === 'import'">
+      <template v-if="action === 'export' || action === 'import' || action === 'encrypted'">
+        <p v-if="action === 'encrypted'">输入这份手机副本创建时的密码。预览不会修改电脑数据。</p>
+        <p v-if="action === 'import' && mobile">
+          选择以前导出的 .tfbackup 文件。电脑上的加密副本可先下载并传到手机。
+        </p>
         <p>文件含项目、任务（含来源备注及回收站）、专注记录。不含 QQ 名单、建议或设备凭据。</p>
         <input
           v-if="action === 'import' && !mobile"
@@ -304,7 +377,7 @@ onUnmounted(() => {
         <strong>{{ new Date(preview.created).toLocaleString() }}</strong>
         <label>
           恢复范围
-          <select v-model="scope" @change="resetMode">
+          <select v-model="scope" :disabled="busy" @change="resetMode">
             <option value="all">全部工作数据</option>
             <option value="project">仅项目</option>
             <option value="task">任务及项目</option>
@@ -316,9 +389,16 @@ onUnmounted(() => {
           {{ selected.records.filter((r) => r.kind === 'task').length }} 项任务 ·
           {{ selected.records.filter((r) => r.kind === 'focus').length }} 条专注记录
         </div>
+        <div v-if="difference" role="status">
+          新增 {{ difference.added }} 条 · 内容相同 {{ difference.same }} 条 ·
+          {{ mode === 'merge' ? '保留本机差异' : '覆盖差异' }} {{ difference.changed }} 条
+          <p v-if="mode === 'replace'" class="danger">
+            将移除备份外的 {{ difference.outside }} 条本机记录。
+          </p>
+        </div>
         <label v-if="scope === 'all'">
           恢复方式
-          <select v-model="mode" @change="confirm = false">
+          <select v-model="mode" :disabled="busy" @change="confirm = false">
             <option value="merge">仅补回缺失记录</option>
             <option value="replace">完整替换当前工作数据</option>
           </select>
@@ -340,7 +420,7 @@ onUnmounted(() => {
           {{
             action === 'preview'
               ? '确认恢复'
-              : action === 'import'
+              : action === 'import' || action === 'encrypted'
                 ? '解密并预览'
                 : action === 'delete'
                   ? '确认删除'
@@ -387,5 +467,14 @@ onUnmounted(() => {
 }
 .safety button {
   min-height: 40px;
+}
+.safety .modes {
+  flex-wrap: wrap;
+}
+.safety .modes button {
+  flex: 1;
+  padding: 5px;
+  font-size: 12px;
+  white-space: nowrap;
 }
 </style>

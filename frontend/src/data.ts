@@ -30,12 +30,16 @@ declare global {
   interface Window {
     TaskFlowMobile: {
       request(path: string, method: string, data: string): string
+      overdueInterval(): number
+      setOverdueInterval(minutes: number): void
       remindersEnabled(): boolean
       takeShortcut?(): string
       manageReminders(): void
       listenerStatus(): string
       syncStatus(): string
       backupFile(kind: string, content: string): void
+      backupStatus(): string
+      backupCommand(action: string, input: string): void
       retryListener(): void
       syncCommand(action: string, input: string): void
       repairListener(): string

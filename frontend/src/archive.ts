@@ -113,6 +113,34 @@ export function validate(a: Archive) {
   return a
 }
 
+// Record keys are stable across installations. JSON object key order is irrelevant.
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_, v) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(
+          Object.keys(v)
+            .sort()
+            .map((key) => [key, v[key]]),
+        )
+      : v,
+  )
+}
+export function compareArchive(current: Archive, incoming: Archive) {
+  const local = new Map(current.records.map((r) => [r.kind + r.uid, r.value]))
+  let added = 0,
+    changed = 0,
+    same = 0
+  for (const row of incoming.records) {
+    const key = row.kind + row.uid
+    const old = local.get(key)
+    if (!old) added++
+    else if (canonical(old) !== canonical(row.value)) changed++
+    else same++
+    local.delete(key)
+  }
+  return { added, changed, same, outside: local.size }
+}
+
 export function subset(a: Archive, scope: string) {
   if (scope === 'all') return a
   const selected = a.records.filter((r) => r.kind === scope)

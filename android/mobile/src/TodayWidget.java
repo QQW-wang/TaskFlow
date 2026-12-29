@@ -42,8 +42,8 @@ public final class TodayWidget extends AppWidgetProvider {
             RemoteViews view = new RemoteViews(c.getPackageName(),
                 c.getResources().getIdentifier("today_widget", "layout", c.getPackageName()));
             JSONArray tasks = Database.open(c).transaction(store -> store.list("task"));
-            LocalDate today = LocalDate.now();
             LocalDateTime now = LocalDateTime.now();
+            LocalDate today = now.toLocalDate();
             List<JSONObject> rows = new ArrayList<>();
             for (int i = 0; i < tasks.length(); i++) {
                 JSONObject t = tasks.getJSONObject(i);
@@ -58,17 +58,20 @@ public final class TodayWidget extends AppWidgetProvider {
                 if (at.toLocalDate().isAfter(today)) continue;
                 String label = due.isBefore(now) ? "逾期" : at.toLocalDate().isBefore(today) ? "待办" :
                     at.toLocalTime().equals(LocalTime.MAX) ? "今天" : at.toLocalTime().toString().substring(0,5);
-                rows.add(t.put("label", label).put("order", at.toString()));
+                rows.add(t.put("label", label).put("order", (due.isBefore(now) ? "0" : "1") + at.toString()));
             }
             rows.sort(Comparator.comparing(t -> t.optString("order")));
             view.setTextViewText(id(c,"today"), "今日任务 · " + rows.size());
             for (String name : new String[]{"today","focus","add"})
                 view.setOnClickPendingIntent(id(c,name), open(c,name));
+            int lateColor = c.getColor(c.getResources().getIdentifier("widget_late","color",c.getPackageName()));
+            int normalColor = c.getColor(c.getResources().getIdentifier("widget_text","color",c.getPackageName()));
             for (int i = 0; i < 3; i++) {
                 int field = id(c, "entry" + i);
                 JSONObject t = i < rows.size() ? rows.get(i) : null;
+                view.setTextColor(field, t != null && "逾期".equals(t.optString("label")) ? lateColor : normalColor);
                 view.setTextViewText(field, t == null ? (i == 0 ? "今天暂无待办" : "") :
-                    t.getString("label") + "   " + t.getString("title"));
+                    t.getString("label") + ("high".equals(t.optString("priority")) ? "   ★ " : "   ") + t.getString("title"));
                 view.setOnClickPendingIntent(field, open(c, t == null ? "today" : "task/" + t.getLong("id")));
             }
             manager.updateAppWidget(ids, view);

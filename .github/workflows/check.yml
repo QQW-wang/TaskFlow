@@ -1,0 +1,40 @@
+name: TaskFlow regression
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Prepare Android SDK and test dependency
+        run: |
+          & "$env:ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat" "platforms;android-35" "build-tools;35.0.0"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force .tmp | Out-Null
+          Invoke-WebRequest -Uri 'https://repo.maven.apache.org/maven2/com/vaadin/external/google/android-json/0.0.20131108.vaadin1/android-json-0.0.20131108.vaadin1.jar' -OutFile .tmp/android-json.jar
+      - run: python -m pip install -r requirements-dev.txt
+      - run: npm ci --prefix frontend
+      - run: python scripts/check_context.py
+      - run: python -m pytest -q
+      - run: npm --prefix frontend test
+      - run: npm --prefix frontend run build
+      # The disposable runner creates its own test signature. Never publish this APK.
+      - run: python android/build.py --mobile
+      - run: node frontend/tests/mobile.mjs
+      - run: node frontend/tests/smoke.mjs

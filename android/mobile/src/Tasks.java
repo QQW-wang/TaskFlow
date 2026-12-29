@@ -1,10 +1,77 @@
 package local.taskflow.mobile;
 
 import java.time.*;
+import java.util.*;
 import org.json.*;
 import static local.taskflow.mobile.Store.*;
 
 final class Tasks {
+    private static String alerts(JSONObject s) {
+        return s == null ? "[]" : s.optString("alerts", "[]");
+    }
+
+    private static String optionalText(JSONObject value, String key) {
+        return value.isNull(key) ? "" : value.optString(key);
+    }
+
+    private static boolean sameSchedule(JSONObject a, JSONObject b) throws JSONException {
+        if (a == null || b == null) return a == b;
+        return a.getInt("minutes") == b.getInt("minutes")
+            && optionalText(a, "start").equals(optionalText(b, "start")) && alerts(a).equals(alerts(b));
+    }
+
+    private static long[] interval(JSONObject data) throws JSONException {
+        JSONObject s = data.optJSONObject("schedule");
+        if (s == null || s.isNull("start")) return null;
+        check(!data.isNull("planned_date"), "开始时间需要计划日期");
+        LocalTime time = LocalTime.parse(s.getString("start"));
+        long start = LocalDate.parse(data.getString("planned_date")).toEpochDay() * 1440L
+            + time.getHour() * 60 + time.getMinute();
+        return new long[]{start, start + s.getInt("minutes")};
+    }
+
+    // Store.request runs inside one SQLite transaction, including all validation and writes.
+    static JSONObject plan(Store store, JSONArray changes) throws JSONException {
+        check(changes.length() > 0 && changes.length() <= 35, "每次请选择 1 至 35 项");
+        Map<Long,JSONObject> edits = new LinkedHashMap<>(), targets = new HashMap<>();
+        for (int i=0; i<changes.length(); i++) {
+            JSONObject c = changes.getJSONObject(i);
+            check(edits.put(c.getLong("id"), c) == null, "任务重复");
+        }
+        List<long[]> occupied = new ArrayList<>();
+        JSONArray tasks = store.list("task");
+        for (int i=0; i<tasks.length(); i++) {
+            JSONObject t = tasks.getJSONObject(i);
+            if (!t.isNull("deleted_at") || "done".equals(t.optString("status"))) continue;
+            long id = t.getLong("id");
+            if (edits.containsKey(id)) targets.put(id,t);
+            else {
+                long[] fixed = interval(t);
+                if (fixed != null) occupied.add(fixed);
+            }
+        }
+        String stale = "任务或日程已变化，请刷新后重新排程";
+        for (Long id : edits.keySet()) {
+            JSONObject t = targets.get(id), c = edits.get(id);
+            JSONObject before = c.getJSONObject("before"), after = c.getJSONObject("after");
+            check(t != null && c.has("due_date") && before.has("planned_date") && before.has("schedule")
+                && optionalText(t, "due_date").equals(optionalText(c, "due_date"))
+                && optionalText(t, "planned_date").equals(optionalText(before, "planned_date"))
+                && sameSchedule(t.optJSONObject("schedule"),before.optJSONObject("schedule")), stale);
+            check(after.has("planned_date") && after.has("schedule") && after.length() == 2
+                && (after.isNull("schedule") || after.optJSONObject("schedule") != null), "请检查排程");
+            check(alerts(t.optJSONObject("schedule")).equals(alerts(after.optJSONObject("schedule"))),
+                "排程不能修改提醒");
+            long[] slot = interval(after);
+            if (slot != null) {
+                for (long[] fixed : occupied)
+                    check(slot[0] >= fixed[1] || fixed[0] >= slot[1], "时段已占用，请重新排程");
+                occupied.add(slot);
+            }
+            write(store, t, after);
+        }
+        return new JSONObject().put("changed",changes.length());
+    }
     private static final String[] FIELDS = {"title", "priority", "status", "due_date", "planned_date",
         "description", "tags", "subtasks", "project_id", "sort_order", "reminder_minutes", "repeat_rule", "schedule"};
 
@@ -26,7 +93,10 @@ final class Tasks {
         if (!task.isNull("due_date")) Instant.parse(task.getString("due_date"));
         if (!task.isNull("planned_date")) LocalDate.parse(task.getString("planned_date"));
         if (!task.isNull("reminder_minutes"))
-            check(!task.isNull("due_date") && task.getInt("reminder_minutes") >= 0, "提醒需要截止时间");
+            check(!task.isNull("due_date") && task.get("reminder_minutes") instanceof Number &&
+                task.getDouble("reminder_minutes") == task.getInt("reminder_minutes") &&
+                task.getInt("reminder_minutes") >= 0 && task.getInt("reminder_minutes") <= 10080,
+                "提醒需要截止时间，提前分钟数应为 0 至 10080 的整数");
         if (!task.isNull("schedule")) {
             JSONObject s = task.getJSONObject("schedule");
             check(s.length() == 3 && s.has("start") && (s.isNull("start") || (!task.isNull("planned_date")

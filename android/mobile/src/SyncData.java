@@ -61,6 +61,32 @@ final class SyncData {
         return records(store, false);
     }
 
+    // Compare the same local stamps as changes(), without allocating sync IDs or
+    // reading any QQ inbox data. Missing mapped rows are pending tombstones.
+    static JSONObject pending(Store store) throws JSONException {
+        int added=0, edited=0, removed=0, trash=0;
+        JSONObject counts=new JSONObject();
+        for (String kind : KINDS) counts.put(kind,0);
+        for (String[] row : store.db.query(
+                "SELECT e.kind,e.body,coalesce(m.revision,''),coalesce(m.stamp,'') " +
+                "FROM entries e LEFT JOIN sync_map m ON m.id=e.id " +
+                "WHERE e.kind IN ('task','project','focus') UNION ALL " +
+                "SELECT m.kind,'',m.revision,m.stamp FROM sync_map m " +
+                "LEFT JOIN entries e ON e.id=m.id WHERE e.id IS NULL")) {
+            if (row[1].isEmpty()) removed++;
+            else {
+                JSONObject value=body(row[1]);
+                if (!row[3].isEmpty() && hash(value.toString()).equals(row[3])) continue;
+                if (row[2].isEmpty()) added++;
+                else edited++;
+                if ("task".equals(row[0]) && !value.isNull("deleted_at")) trash++;
+            }
+            counts.put(row[0],counts.getInt(row[0])+1);
+        }
+        return counts.put("added",added).put("edited",edited).put("removed",removed)
+            .put("trash",trash).put("checked",System.currentTimeMillis());
+    }
+
     static JSONArray records(Store store, boolean all) throws JSONException {
         Store.Sql db = store.db;
         for (String[] row : db.query("SELECT id,kind FROM entries WHERE kind IN ('project','task','focus')" +

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { seal, unseal, validate, csv, subset } from '../src/archive.ts'
+import { compareArchive, seal, unseal, validate, csv, subset } from '../src/archive.ts'
 import { randomUUID } from 'node:crypto'
 
 const archive = {
@@ -37,6 +37,13 @@ const archive = {
     },
   ],
 }
+test('恢复差异区分新增、移除和内容变化，忽略属性顺序', () => {
+  const incoming = structuredClone(archive)
+  incoming.records[0].value = { color: '#ffaa88', name: '示例' }
+  incoming.records[1].value.subtasks[0].done = false
+  incoming.records[2].uid = 'd'.repeat(32)
+  assert.deepEqual(compareArchive(archive, incoming), { added: 1, changed: 1, same: 1, outside: 1 })
+})
 test('encrypted archive, wrong password and tampering', async () => {
   const password = randomUUID()
   const data = await seal(archive, password)

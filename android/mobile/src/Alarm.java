@@ -16,9 +16,15 @@ public final class Alarm extends BroadcastReceiver {
             (channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE);
     }
 
+    private static final java.util.concurrent.atomic.AtomicBoolean queued = new java.util.concurrent.atomic.AtomicBoolean();
+
     static void refresh(Context context) {
+        if (!queued.compareAndSet(false, true)) return;
         Context app = context.getApplicationContext();
-        worker.execute(() -> schedule(app));
+        worker.execute(() -> {
+            queued.set(false);
+            schedule(app);
+        });
     }
 
     @Override public void onReceive(Context context, Intent intent) {
@@ -26,6 +32,8 @@ public final class Alarm extends BroadcastReceiver {
         worker.execute(() -> {
             Context app = context.getApplicationContext();
             try {
+                if (Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction()) ||
+                    Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction())) Listener.recover(app);
                 if (intent.hasExtra("id")) {
                     boolean complete = "done".equals(intent.getAction());
                     synchronized (WorkspaceSync.class) {
@@ -43,6 +51,10 @@ public final class Alarm extends BroadcastReceiver {
         });
     }
 
+    static int repeatInterval(Context context) {
+        return context.getSharedPreferences("reminders", Context.MODE_PRIVATE).getInt("interval", 0);
+    }
+
     private static void schedule(Context context) {
         TodayWidget.refresh(context);
         AlarmManager alarms = context.getSystemService(AlarmManager.class);
@@ -54,7 +66,7 @@ public final class Alarm extends BroadcastReceiver {
                 return;
             }
             Reminders plan = Database.open(context).transaction(store -> {
-                Reminders due = Reminders.collect(store, System.currentTimeMillis());
+                Reminders due = Reminders.collect(store, System.currentTimeMillis(), repeatInterval(context));
                 notifyDue(context, due);
                 return due;
             });
