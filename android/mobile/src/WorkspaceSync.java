@@ -14,6 +14,8 @@ final class WorkspaceSync {
     private static volatile boolean retryable;
     private static volatile JSONArray conflicts = new JSONArray();
     private static volatile JSONObject pending;
+    private static volatile JSONObject connection;
+    private static volatile String checkError = "";
     private static volatile boolean inspecting;
 
     private static SharedPreferences prefs(Context context) {
@@ -40,6 +42,8 @@ final class WorkspaceSync {
     }
 
     static void restored(Context context) {
+        checkError = "";
+        connection = null;
         pending = null;
         SharedPreferences p = prefs(context);
         p.edit().remove("cursor").putBoolean("auto", false)
@@ -53,6 +57,8 @@ final class WorkspaceSync {
         SharedPreferences p = prefs(context);
         try {
             return new JSONObject().put("busy", busy).put("error", error)
+                .put("connection", connection)
+                .put("checkError", checkError)
                 .put("pending", pending).put("inspecting", inspecting)
                 .put("retryable", retryable)
                 .put("paired", p.contains("peer")).put("account", p.getString("account", ""))
@@ -64,7 +70,8 @@ final class WorkspaceSync {
     static synchronized void command(Context context, String action, String input) {
         if (busy) return;
         Context app = context.getApplicationContext();
-        pending = null;
+        checkError = "";
+        if (!"probe".equals(action)) pending = null;
         if ("inspect".equals(action)) {
             inspecting = true;
             busy = true;
@@ -72,7 +79,7 @@ final class WorkspaceSync {
                 try {
                     pending = Database.open(app).transaction(SyncData::pending);
                 } catch (Exception e) {
-                    error = "无法统计本机变更，请稍后再试";
+                    checkError = "无法统计本机变更，请稍后再试";
                 } finally {
                     inspecting = false;
                     busy = false;
@@ -80,7 +87,23 @@ final class WorkspaceSync {
             });
             return;
         }
+        connection = null;
         busy = true;
+        if ("probe".equals(action)) {
+            worker.execute(() -> {
+                try {
+                    SyncPeer peer = backupPeer(app);
+                    connection = SyncPeer.probe(body -> peer.post(false, body));
+                } catch (SSLException e) {
+                    checkError = "无法验证电脑证书，请检查时间并重新配对";
+                } catch (IllegalArgumentException e) {
+                    checkError = e.getMessage();
+                } catch (Exception e) {
+                    checkError = "连接检查失败，请确认同一 Wi-Fi 和电脑端 start-phone.cmd";
+                } finally { busy = false; }
+            });
+            return;
+        }
         error = "";
         retryable = false;
         worker.execute(() -> {
@@ -125,17 +148,8 @@ final class WorkspaceSync {
         check(p.edit().putString("workspace", peer.workspace).commit(), "无法保存账号关联");
         Database db = Database.open(app);
         JSONArray sent = db.transaction(SyncData::changes);
-        // 2.4/2.5 accept and silently discard unfamiliar task fields. Probe without uploading.
-        for (int i = 0; i < sent.length(); i++) {
-            JSONObject value = sent.getJSONObject(i).optJSONObject("value");
-            if (value == null || value.isNull("schedule")) continue;
-            JSONObject support = peer.post(false, new JSONObject()
-                .put("changes", new JSONArray()).put("capabilities", true));
-            check(support.optBoolean("schedule"), "请先将电脑端升级到 2.6 再同步日程");
-            break;
-        }
-        JSONObject result = peer.post(false, new JSONObject().put("changes", sent)
-            .put("choices", choices).put("cursor", p.getString("cursor", null)));
+        JSONObject result = SyncPeer.exchange(body -> peer.post(false, body), sent,
+            choices, p.getString("cursor", null));
         if (result.has("conflicts")) {
             conflicts = result.getJSONArray("conflicts");
             return;

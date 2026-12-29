@@ -10,6 +10,14 @@ export type Conflict = {
   pc: Version
 }
 export type SyncState = {
+  checkError?: string
+  connection?: {
+    version: string
+    checked: number
+    schedule: boolean
+    backup: boolean
+    retryChoices: boolean
+  }
   inspecting?: boolean
   pending?: {
     added: number

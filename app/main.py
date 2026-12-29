@@ -17,6 +17,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.deps import DbSession
 from app.api.v1.router import api_router
+from app import __version__
 from app.core.config import settings
 from app.db.session import engine
 
@@ -44,7 +45,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 app = FastAPI(
     title=settings.app_name,
     description=DESCRIPTION,
-    version="3.6.0",
+    version=__version__,
     lifespan=lifespan,
     openapi_tags=[
         {"name": "系统", "description": "健康检查与项目入口"},
@@ -69,7 +70,7 @@ app.include_router(api_router, prefix=settings.api_v1_prefix)
 async def root() -> dict[str, str]:
     return {
         "name": settings.app_name,
-        "version": "3.6.0",
+        "version": __version__,
         "docs": "/docs",
         "health": "/health",
     }

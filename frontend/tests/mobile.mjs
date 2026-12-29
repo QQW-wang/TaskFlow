@@ -476,6 +476,17 @@ async function ui() {
         },
         syncStatus: () => JSON.stringify(sync),
         syncCommand: (action, input) => {
+          if (action === 'probe') {
+            sync.connection = {
+              version: '3.7.0',
+              checked: Date.now(),
+              schedule: true,
+              backup: true,
+              retryChoices: true,
+            }
+            return
+          }
+          delete sync.connection
           delete sync.pending
           if (action === 'inspect') {
             sync.pending = {
@@ -560,6 +571,9 @@ async function ui() {
     await page.getByText('1 项任务在回收站', { exact: false }).waitFor()
     await page.getByLabel('电脑配对码').fill('synthetic')
     await btn('配对电脑')
+    await btn('检查电脑连接')
+    await page.getByText('电脑已响应 · 3.7.0').waitFor()
+    assert.doesNotMatch(await page.locator('.link-state').innerText(), /上次同步/)
     await btn('确认合并并同步')
     await page.getByRole('checkbox').check()
     await btn('立即同步')

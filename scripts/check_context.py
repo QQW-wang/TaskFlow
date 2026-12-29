@@ -42,6 +42,9 @@ def main() -> int:
     manifest = ElementTree.parse(ROOT / "android/mobile/AndroidManifest.xml")
     android = "{http://schemas.android.com/apk/res/android}"
     version = manifest.getroot().attrib[android + "versionName"]
+    package = (ROOT / "app/__init__.py").read_text(encoding="utf-8")
+    if f'__version__ = "{version}.0"' not in package:
+        errors.append("Desktop and Android version mismatch")
     apk = f"TaskFlow-Mobile-{version}.apk"
     for name in (
         "README.md",

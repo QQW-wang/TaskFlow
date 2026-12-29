@@ -32,6 +32,32 @@ final class SyncPeer {
         return "tf2|" + ip + "|" + pin + "|" + workspace + "|" + response.getString("token");
     }
 
+    interface Exchange { JSONObject send(JSONObject body) throws Exception; }
+
+    static JSONObject probe(Exchange transport) throws Exception {
+        // Older desktops may return a full snapshot. Never expose it to the UI.
+        JSONObject reply = transport.send(new JSONObject()
+            .put("changes", new JSONArray()).put("capabilities", true));
+        String version = reply.optString("version", "");
+        return new JSONObject().put("checked", System.currentTimeMillis())
+            .put("version", version.matches("[0-9]{1,4}([.][0-9]{1,4}){1,2}") ? version : "")
+            .put("schedule", Boolean.TRUE.equals(reply.opt("schedule")))
+            .put("backup", Boolean.TRUE.equals(reply.opt("backup")))
+            .put("retryChoices", Boolean.TRUE.equals(reply.opt("retry_choices")));
+    }
+
+    static JSONObject exchange(Exchange transport, JSONArray sent, JSONObject choices, String cursor)
+            throws Exception {
+        for (int i = 0; i < sent.length(); i++) {
+            JSONObject value = sent.getJSONObject(i).optJSONObject("value");
+            if (value == null || value.isNull("schedule")) continue;
+            check(probe(transport).getBoolean("schedule"), "请先将电脑端升级到 2.6 再同步日程");
+            break;
+        }
+        return transport.send(new JSONObject().put("changes", sent)
+            .put("choices", choices).put("cursor", cursor));
+    }
+
     JSONObject post(boolean pairing, JSONObject data) throws Exception {
         URL url = new URL("https://" + ip + ":8766/api/v1/sync/" + (pairing ? "connect" : "exchange"));
         return send((HttpsURLConnection) url.openConnection(Proxy.NO_PROXY), pairing, data);

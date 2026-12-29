@@ -200,10 +200,30 @@ async def test_atomic_conflict_and_stale_decision(client, lan):
     assert len(result["records"]) == 1
 
 
+def test_schedule_probe_blocks_legacy_upload_and_retries_after_upgrade(phone):
+    phone("/tasks", "POST", title="本机待发", planned_date="2030-03-02",
+          schedule={"minutes": 20, "start": "11:00", "alerts": []})
+    empty_probe = {"changes": [], "capabilities": True}
+    for legacy in ({"records": [], "cursor": "x"}, {"schedule": "true"}):
+        reply = phone("simulateExchange", response=legacy)
+        assert reply == {"requests": [empty_probe], "blocked": True}
+        assert phone("pending")["added"] == 1
+    result = phone("simulateExchange", response={"schedule": True})
+    assert not result["blocked"]
+    assert result["requests"] == [empty_probe, {"changes": phone("changes"), "choices": {}}]
+
+
 async def test_mobile_roundtrip(phone, client, lan):
     user = await register_and_login(client)
     key = await pair(client, lan, user)
-    assert await send(lan, key, capabilities=True) == {"schedule": True}
+    assert await send(lan, key, capabilities=True) == {
+        "schedule": True, "version": app.version, "backup": True, "retry_choices": True
+    }
+    invalid = await lan.post(SYNC + "/exchange", headers=key, json={
+        "capabilities": True, "changes": [create("project", {"name": "应拒绝"})]
+    })
+    assert invalid.status_code == 422
+    assert not (await client.get(API + "/projects", headers=user)).json()
     schedule = dict(start="09:00", minutes=40, alerts=[0, -15])
     pc = await create_task(
         client,
@@ -419,6 +439,10 @@ async def test_tls_loopback(phone, client, monkeypatch, tmp_path):
             with pytest.raises(AssertionError, match="SSLHandshakeException"):
                 phone("loopback", code="|".join(bad), pairing=True, port=port, body={})
             paired = phone("loopback", code=code, pairing=True, port=port, body={})
+            probe = phone("loopback", code=paired, pairing=False, port=port, probe=True)
+            assert probe.pop("checked") > 0
+            assert probe == dict(schedule=True, version=app.version, backup=True, retryChoices=True)
+            assert not phone("/tasks")
             phone("/tasks", "POST", title="手机新任务")
             file = phone("seal", password=uuid4().hex)
             assert phone("loopback", code=paired, pairing=False, port=port, file=file)

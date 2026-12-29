@@ -43,6 +43,16 @@ public final class Driver implements Store.Sql {
             case "pending": return SyncData.pending(store);
             case "apply": return SyncData.apply(store, data.getJSONArray("sent"), data.getJSONArray("records"));
             case "peer": return new SyncPeer(data.getString("code")).ip;
+            case "simulateExchange":
+                JSONArray requests = new JSONArray();
+                boolean blocked = false;
+                try {
+                    SyncPeer.exchange(body -> {
+                        requests.put(body);
+                        return data.getJSONObject("response");
+                    }, SyncData.changes(store), new JSONObject(), null);
+                } catch (IllegalArgumentException e) { blocked = true; }
+                return new JSONObject().put("requests", requests).put("blocked", blocked);
             case "loopback":
                 SyncPeer peer = new SyncPeer(data.getString("code"));
                 boolean pairing = data.getBoolean("pairing");
@@ -54,6 +64,8 @@ public final class Driver implements Store.Sql {
                     peer.upload(connection, data.getString("file"));
                     return true;
                 }
+                if (data.optBoolean("probe"))
+                    return SyncPeer.probe(body -> peer.send(connection, false, body));
                 JSONObject reply = peer.send(connection, pairing, data.getJSONObject("body"));
                 return pairing ? peer.paired(reply) : reply;
             case "notification":

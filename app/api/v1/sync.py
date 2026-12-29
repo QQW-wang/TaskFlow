@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from sqlalchemy import select, update
 
+from app import __version__
 from app.api.deps import CurrentUser, DbSession
 from app.models import SyncLink, User
 from app.services.sync import Exchange, exchange_workspace
@@ -161,8 +162,13 @@ async def exchange(request: Request, db: DbSession, key: Key):
     except ValidationError:
         raise HTTPException(422, "同步数据格式错误") from None
     if payload.capabilities:
+        if payload.changes or payload.choices:
+            raise HTTPException(422, "检查连接时不能提交变更")
         await db.commit()
-        return {"schedule": True}
+        return JSONResponse(
+            {"schedule": True, "version": __version__, "backup": True, "retry_choices": True},
+            headers={"Cache-Control": "no-store"},
+        )
     result = await exchange_workspace(db, link, payload)
     # Reject oversized snapshots before committing any incoming writes.
     reply = JSONResponse(result, headers={"Cache-Control": "no-store"})

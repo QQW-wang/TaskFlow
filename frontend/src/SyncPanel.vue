@@ -188,19 +188,27 @@ function detail(c: Conflict, side: 'phone' | 'pc') {
           {{ state.pending.focus }}
         </p>
         <small v-if="state.pending.trash || state.pending.removed" class="danger">
-          变更中有 {{ state.pending.trash }} 项任务在回收站，{{
-            state.pending.removed
-          }}
+          变更中有 {{ state.pending.trash }} 项任务在回收站，{{ state.pending.removed }}
           条删除标记。同步前建议导出加密备份。
         </small>
         <small>
-          {{
-            new Date(state.pending.checked).toLocaleString()
-          }}
+          {{ new Date(state.pending.checked).toLocaleString() }}
           的本机统计。未连接电脑检查，实际结果取决于两端变更和冲突选择。
         </small>
       </section>
       <template v-if="state?.paired">
+        <button :disabled="state.busy" @click="emit('command', 'probe')">检查电脑连接</button>
+        <small>只发送空变更请求，不上传任务，不更新上次同步时间。</small>
+        <section v-if="state.connection" role="status" class="decision">
+          <strong>电脑已响应 · {{ state.connection.version || '未提供版本号' }}</strong>
+          <small>{{ new Date(state.connection.checked).toLocaleString() }}</small>
+          <p v-if="!state.connection.schedule" class="danger">
+            未确认支持日程，请将电脑升级至 2.6 或以上。
+          </p>
+          <p v-else>支持日程同步</p>
+          <small>加密副本接收 · {{ state.connection.backup ? '支持' : '未确认' }}</small>
+          <small>冲突重试保留选择 · {{ state.connection.retryChoices ? '支持' : '未确认' }}</small>
+        </section>
         <p v-if="!last">
           请核对电脑账号。首次同步会合并两端记录，此后删除和恢复也会同步。此手机的记录将绑定到该账号。
         </p>
@@ -335,7 +343,10 @@ function detail(c: Conflict, side: 'phone' | 'pc') {
       </button>
       <small>同步由手机发起。请保持电脑服务运行，退出网页不会撤销授权。</small>
     </template>
-    <p v-if="state?.error || error" class="danger" role="alert">{{ state?.error || error }}</p>
+    <p v-if="state?.checkError" class="danger" role="alert">{{ state.checkError }}</p>
+    <p v-if="state?.error || error" class="danger" role="alert">
+      {{ state?.error ? '上次操作 · ' + state.error : error }}
+    </p>
   </div>
 </template>
 <style scoped>
