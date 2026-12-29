@@ -31,6 +31,23 @@ async def test_projects_planning_and_isolation(client):
     ] is None
 
 
+async def test_focus_retry_is_scoped_to_owner_and_session(client):
+    a = await register_and_login(client)
+    b = await register_and_login(client, email="b@example.org", username="另一位")
+    url = ROOT + "/focus"
+    data = {"minutes": 25, "session_id": "1" * 32}
+    first = await client.post(url, headers=a, json=data)
+    assert first.status_code == 201
+    assert first.json() == (await client.post(url, headers=a, json=data)).json()
+    assert (await client.post(url, headers=b, json=data)).json()["id"] != first.json()["id"]
+    for field, value, status in [("minutes", 15, 409), ("session_id", "bad", 422)]:
+        response = await client.post(url, headers=a, json=data | {field: value})
+        assert response.status_code == status
+    assert len((await client.get(url, headers=a)).json()) == 1
+    await client.post(url, headers=a, json=data | {"session_id": "2" * 32})
+    assert len((await client.get(url, headers=a)).json()) == 2
+
+
 async def test_trash_and_focus(client):
     a = await register_and_login(client)
     b = await register_and_login(client, email="b@example.org", username="用户B")

@@ -50,6 +50,12 @@ const minutes = ref(25),
   task = ref<number | null>(null),
   saving = ref(false)
 let timer: number
+let sessionId: string | undefined
+function newSessionId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
+    n.toString(16).padStart(2, '0'),
+  ).join('')
+}
 const suggestion = computed(() =>
   props.mode === '专注' && !end.value && !saving.value && seconds.value === minutes.value * 60
     ? focusNow(props.tasks, props.sessions, props.now)
@@ -69,14 +75,19 @@ function useSuggestion() {
   emit('notify', '已填入计时器，点击开始专注后计时')
 }
 function store() {
-  localStorage.setItem(id, JSON.stringify([minutes.value, seconds.value, end.value, task.value]))
+  localStorage.setItem(
+    id,
+    JSON.stringify([minutes.value, seconds.value, end.value, task.value, sessionId]),
+  )
 }
 function reset() {
+  sessionId = undefined
   end.value = 0
   seconds.value = minutes.value * 60
   store()
 }
 function toggle() {
+  sessionId ||= newSessionId()
   end.value = end.value ? 0 : Date.now() + seconds.value * 1000
   store()
 }
@@ -84,40 +95,52 @@ async function tick() {
   if (!end.value || saving.value) return
   seconds.value = Math.max(0, Math.ceil((end.value - Date.now()) / 1000))
   if (seconds.value > 0) return
+  const deadline = end.value
+  const payload = { minutes: minutes.value, task_id: task.value, session_id: sessionId }
   saving.value = true
   end.value = 0
-  const finish = async () => {
+  const sameTimer = () => {
     try {
-      await api('/focus', 'POST', { minutes: minutes.value, task_id: task.value })
-      emit('notify', '专注完成，休息一下吧！')
-      emit('refresh')
-      reset()
+      const saved = JSON.parse(localStorage.getItem(id) || '[]')
+      return saved[2] === deadline && saved[4] === payload.session_id
     } catch {
-      seconds.value = 0
-      emit('notify', '记录未保存，请重新尝试或重置计时器')
-    } finally {
-      saving.value = false
-      store()
+      return false
     }
   }
-  if (navigator.locks) {
-    await navigator.locks.request(id, async () => {
-      if (
-        localStorage.getItem(id) &&
-        JSON.parse(localStorage.getItem(id)!)[1] === minutes.value * 60 &&
-        !JSON.parse(localStorage.getItem(id)!)[2]
-      ) {
-        reset()
-        saving.value = false
-        return
-      }
-      await finish()
-    })
-  } else await finish()
+  const finish = async () => {
+    try {
+      if (!sameTimer()) return restore()
+      await api('/focus', 'POST', payload)
+      emit('notify', '专注完成，休息一下吧！')
+      emit('refresh')
+      if (sameTimer()) reset()
+      else restore()
+    } catch {
+      if (!sameTimer()) return restore()
+      seconds.value = 0
+      store()
+      emit('notify', '尚未确认保存，请重试或核对统计')
+    } finally {
+      saving.value = false
+    }
+  }
+  if (navigator.locks) await navigator.locks.request(id, finish)
+  else await finish()
 }
 function restore() {
   const raw = localStorage.getItem(id)
-  if (raw) [minutes.value, seconds.value, end.value, task.value] = JSON.parse(raw)
+  if (!raw) return
+  try {
+    const saved = JSON.parse(raw)
+    if (!Array.isArray(saved) || saved.length < 4) return
+    ;[minutes.value, seconds.value, end.value, task.value, sessionId] = saved
+    if (end.value && !sessionId) {
+      sessionId = newSessionId()
+      store()
+    }
+  } catch {
+    emit('notify', '本机计时状态无法读取，请重置计时器')
+  }
 }
 function sync(e: StorageEvent) {
   if (e.key === id) restore()
@@ -241,7 +264,7 @@ watch(
           填入计时器 · {{ suggestion.minutes }} 分钟
         </button>
       </div>
-      <select aria-label="关联任务" v-model="task" :disabled="!!end || saving">
+      <select aria-label="关联任务" v-model="task" :disabled="!!end || saving || !seconds">
         <option :value="null">自由专注</option>
         <option v-for="t in tasks" :value="t.id">{{ t.title }}</option>
       </select>

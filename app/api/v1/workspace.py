@@ -77,6 +77,10 @@ class FocusInput(BaseModel):
     minutes: int = Field(ge=1, le=120)
 
 
+class FocusCreate(FocusInput):
+    session_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+
+
 class FocusRead(FocusInput):
     model_config = ConfigDict(from_attributes=True)
     minutes: int = Field(ge=1, le=1440)
@@ -101,13 +105,35 @@ async def history(db: DbSession, user: CurrentUser):
 
 
 @router.post("/focus", response_model=FocusRead, status_code=201)
-async def record(data: FocusInput, db: DbSession, user: CurrentUser):
+async def record(data: FocusCreate, db: DbSession, user: CurrentUser):
+    owner = user.id
+
+    async def previous():
+        row = await db.scalar(
+            select(FocusSession).where(
+                FocusSession.owner_id == owner, FocusSession.sync_id == data.session_id
+            )
+        )
+        if row and (row.minutes != data.minutes or row.task_id != data.task_id):
+            raise HTTPException(409, "这次专注的记录已变化，请核对统计")
+        return row
+
+    if data.session_id and (saved := await previous()):
+        return saved
     if data.task_id is not None:
         task = await db.get(Task, data.task_id)
         if not task or task.owner_id != user.id or task.deleted_at:
             raise HTTPException(404, "任务不存在")
-    session = FocusSession(owner_id=user.id, **data.model_dump())
+    session = FocusSession(owner_id=owner, minutes=data.minutes, task_id=data.task_id)
+    if data.session_id:
+        session.sync_id = data.session_id
     db.add(session)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        if data.session_id and (saved := await previous()):
+            return saved
+        raise
     await db.refresh(session)
     return session

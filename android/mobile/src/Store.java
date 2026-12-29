@@ -116,11 +116,7 @@ final class Store {
             case "GET /projects": return list("project");
             case "POST /projects": return project(0, method, body);
             case "GET /focus": return list("focus");
-            case "POST /focus":
-                int minutes = body.getInt("minutes");
-                check(minutes > 0 && minutes <= 1440, "请检查专注时长");
-                return save("focus", new JSONObject().put("minutes", minutes)
-                    .put("task_id", body.get("task_id")).put("finished_at", Instant.now().toString()));
+            case "POST /focus": return SyncData.focus(this, body);
             case "GET /qq/settings": return Inbox.settings(this);
             case "PUT /qq/settings": return Inbox.configure(this, body);
             case "GET /qq/summary": return Inbox.summary(this);

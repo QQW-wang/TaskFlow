@@ -194,7 +194,11 @@ async function logic() {
     await api('/tasks/' + row.id, 'DELETE')
     await api('/tasks/' + row.id + '/purge', 'DELETE')
   }
-  await api('/focus', 'POST', { minutes: 15, task_id: null })
+  const session = { minutes: 15, task_id: null, session_id: 'b'.repeat(32) }
+  const savedFocus = await api('/focus', 'POST', session)
+  assert.deepEqual(await api('/focus', 'POST', session), savedFocus)
+  assert((await request('/focus', 'POST', { ...session, minutes: 10 })).error)
+  assert.equal((await api('/focus')).length, 1)
   assert.equal((await api('/focus'))[0].minutes, 15)
   const event = (text, source = '课程群', age = 0) => api('event', 'POST', { text, source, age })
   const text = '请大家明天下午三点前提交实验报告'

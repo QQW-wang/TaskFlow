@@ -4,7 +4,13 @@
 
 ## 未发布
 
+- **本地验证**　增加[安卓升级预检](scripts/check_upgrade.py)和[临时 PostgreSQL 并发测试](scripts/check_postgres.py)，不访问现有用户数据库。
+
 - **开发维护**　新增 [协作规则](AGENTS.md)、[项目交接](PROJECT_CONTEXT.md)、[路线图](ROADMAP.md)、[已知问题](KNOWN_ISSUES.md) 和本记录。提供只读检查脚本，核对项目文档链接及安卓版本。
+
+## 3.6 · 专注记录重试保护，本地构建，未发布
+
+- 专注保存响应丢失后可刷新重试，避免重复计入同一轮时长。详见[操作说明](docs/planning.md)。
 
 ## 3.5 · 本机待同步统计，本地构建，未发布
 

@@ -57,6 +57,28 @@ final class SyncData {
         return value;
     }
 
+    static JSONObject focus(Store store, JSONObject data) throws JSONException {
+        int minutes = data.getInt("minutes");
+        check(minutes > 0 && minutes <= 1440, "请检查专注时长");
+        String uid = data.isNull("session_id") ? null : data.getString("session_id");
+        if (uid != null) {
+            check(uid.matches("[0-9a-f]{32}"), "专注标识无效");
+            List<String[]> rows = store.db.query(
+                "SELECT id FROM sync_map WHERE kind='focus' AND uid=?", uid);
+            if (!rows.isEmpty()) {
+                JSONObject saved = store.get("focus", Long.parseLong(rows.get(0)[0]));
+                check(minutes == saved.getInt("minutes") &&
+                    saved.get("task_id").toString().equals(data.get("task_id").toString()),
+                    "这次专注的记录已变化，请核对统计");
+                return saved;
+            }
+        }
+        JSONObject saved = store.save("focus", new JSONObject().put("minutes", minutes)
+            .put("task_id", data.get("task_id")).put("finished_at", java.time.Instant.now().toString()));
+        if (uid != null) track(store, saved.getString("id"), "focus", uid);
+        return saved;
+    }
+
     static JSONArray changes(Store store) throws JSONException {
         return records(store, false);
     }

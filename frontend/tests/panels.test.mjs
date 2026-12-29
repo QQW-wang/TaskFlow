@@ -219,6 +219,38 @@ test('完整替换前本机数据有变化时取消确认，刷新差异，不�
   assert(!calls.includes('/backups/restore'))
 })
 
+test('旧版倒计时升级后复用同一标识，重试不覆盖其他页面新开的一轮', async (t) => {
+  const original = { window: globalThis.window, localStorage: globalThis.localStorage }
+  let raw = JSON.stringify([15, 900, Date.now() - 2000, 7])
+  globalThis.window = { setInterval: () => 0, addEventListener() {}, removeEventListener() {} }
+  globalThis.localStorage = {
+    getItem: () => raw,
+    setItem: (_, value) => { raw = value },
+  }
+  const calls = []
+  const next = [25, 1500, Date.now() + 1500000, null, 'a'.repeat(32)]
+  const s = panel(
+    'Insights',
+    ref({ mode: '专注', tasks: [], sessions: [], user: 1, now: Date.now() }),
+    async (path, method, payload) => {
+      calls.push(payload)
+      if (calls.length === 1) throw Error('模拟超时')
+      raw = JSON.stringify(next)
+    },
+    t,
+  )
+  t.after(() => Object.assign(globalThis, original))
+  await s.tick()
+  assert.equal(s.seconds.value, 0)
+  assert.match(calls[0].session_id, /^[a-f0-9]{32}$/)
+  assert.equal(JSON.parse(raw)[4], calls[0].session_id)
+  s.toggle()
+  await s.tick()
+  assert.deepEqual(calls[1], calls[0])
+  assert.deepEqual(JSON.parse(raw), next)
+  assert.equal(s.end.value, next[2])
+})
+
 test('冲突列表刷新后不提交过期选择', async (t) => {
   const props = ref({ state: { paired: true, conflicts: [{ ticket: 'a' }, { ticket: 'b' }] } })
   const s = panel('SyncPanel', props, null, t)

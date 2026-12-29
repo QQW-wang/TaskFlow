@@ -225,7 +225,9 @@ async def test_mobile_roundtrip(phone, client, lan):
         subtasks=[dict(title="同步", done=False)],
         tags=["演示"],
     )
-    phone("/focus", "POST", task_id=mobile["id"], minutes=15)
+    focus = dict(task_id=mobile["id"], minutes=15, session_id="a" * 32)
+    first = phone("/focus", "POST", **focus)
+    assert phone("/focus", "POST", **focus) == first
     phone("/qq/settings", "PUT", sources=["测试组"], mode="review")
     phone("event", "POST", source="测试组", text="请明天下午三点提交示例")
     summary = phone("pending")
@@ -245,6 +247,9 @@ async def test_mobile_roundtrip(phone, client, lan):
     assert len(sent) == 3 and "测试组" not in str(sent)
     await send(lan, key, sent)  # Simulate a dropped first response.
     assert len(await roundtrip()) == 4
+    assert phone("/focus", "POST", **focus)["id"] == first["id"]
+    assert not phone("changes")
+    assert len((await client.get(API + "/focus", headers=user)).json()) == 1
     tasks = phone("/tasks")
     assert len(tasks) == 2
     assert phone("/focus")[0]["task_id"] == mobile["id"]
