@@ -7,6 +7,7 @@ import org.json.*;
 
 /** Run the APK's core code on a JVM. The Node test process supplies a disposable SQLite database. */
 public final class Driver implements Store.Sql {
+    private final Capture.Probe probe = new Capture.Probe();
     private final BufferedReader input = new BufferedReader(new InputStreamReader(System.in, "UTF-8"));
     private final PrintWriter output = new PrintWriter(new OutputStreamWriter(System.out, "UTF-8"), true);
     Driver() throws IOException {}
@@ -76,6 +77,11 @@ public final class Driver implements Store.Sql {
                 Reminders plan = Reminders.collect(store, data.getLong("now"), data.optInt("interval", 0));
                 return new JSONObject().put("count", plan.count).put("next", plan.next);
             case "parse": return Rules.extract(data.getString("text"), Instant.parse(data.getString("received")));
+            case "probe":
+                long now = data.getLong("now");
+                if (data.has("start")) probe.reset(data.getBoolean("start"), now);
+                if (data.optBoolean("lost")) probe.disconnected(now);
+                return probe.status(data.optBoolean("granted", true), now);
             case "capture":
                 long posted = data.optLong("posted", System.currentTimeMillis());
                 Capture batch = new Capture(data.getString("title"), posted);
@@ -88,7 +94,11 @@ public final class Driver implements Store.Sql {
                         batch.add(m.getString("text"), m.optLong("time"));
                     }
                 }
-                return batch.process(store, ignored -> {});
+                long ticket = probe.ticket(data.optLong("now", posted));
+                String outcome = batch.process(store, ignored -> {});
+                if (data.optBoolean("restart")) probe.reset(true, posted);
+                probe.record(ticket, batch);
+                return outcome;
             case "event":
                 return Inbox.ingest(store, data.getString("source"), data.getString("text"),
                     Instant.now().minusSeconds(data.optLong("age")), false);

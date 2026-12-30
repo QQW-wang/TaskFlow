@@ -12,6 +12,7 @@ public final class Listener extends NotificationListenerService {
     // FIFO, including bursts. Never overwrite an earlier callback for the same notification ID.
     private static final Executor worker = Executors.newSingleThreadExecutor();
     private static final ListenerLink link = new ListenerLink();
+    private static final Capture.Probe probe = new Capture.Probe();
     private static volatile String lastResult = "";
     private static volatile long lastTime;
     private static final String QQ = "com.tencent.mobileqq";
@@ -68,6 +69,14 @@ public final class Listener extends NotificationListenerService {
         lastResult = result;
     }
 
+    static String diagnose(Context context, boolean enable) {
+        boolean allow = false;
+        try { allow = enable && authorized(context) && "connected".equals(link.phase()); }
+        catch (RuntimeException ignored) { /* Fail closed if the system cannot verify access. */ }
+        probe.reset(allow, SystemClock.elapsedRealtime());
+        return status(context);
+    }
+
     static String status(Context context) {
         try {
             JSONObject result = new JSONObject()
@@ -76,6 +85,7 @@ public final class Listener extends NotificationListenerService {
                     .getLong("lastDisconnect", 0))
                 .put("android", Build.VERSION.RELEASE);
             boolean access = authorized(context);
+            result.put("probe", probe.status(access, SystemClock.elapsedRealtime()));
             synchronized (link) {
                 if (!access) link.revoked();
                 result.put("granted", access).put("phase", link.phase()).put("stage", link.stage())
@@ -128,6 +138,12 @@ public final class Listener extends NotificationListenerService {
 
     private void lost(boolean destroyed) {
         if (!link.lost(this, destroyed)) return;
+        try {
+            if (authorized(this)) probe.disconnected(SystemClock.elapsedRealtime());
+            else probe.reset(false, SystemClock.elapsedRealtime());
+        } catch (RuntimeException ignored) {
+            probe.reset(false, SystemClock.elapsedRealtime());
+        }
         long lastDisconnect = System.currentTimeMillis();
         getSharedPreferences("listener", MODE_PRIVATE).edit()
             .putLong("lastDisconnect", lastDisconnect).putLong("disconnected", lastDisconnect).apply();
@@ -206,14 +222,19 @@ public final class Listener extends NotificationListenerService {
     @Override public void onNotificationPosted(StatusBarNotification post) {
         if (!QQ.equals(post.getPackageName())) return;
         if ((post.getNotification().flags & Notification.FLAG_ONGOING_EVENT) != 0) return;
+        long ticket = probe.ticket(SystemClock.elapsedRealtime());
         worker.execute(() -> {
             try {
-                if (!authorized(this)) return;
+                if (!authorized(this)) {
+                    probe.reset(false, SystemClock.elapsedRealtime());
+                    return;
+                }
                 Capture batch = header(post);
                 if (batch != null) {
                     String result = Database.open(this).transaction(store ->
                         batch.process(store, allowed -> readBody(post.getNotification().extras, allowed)));
                     report(result);
+                    probe.record(ticket, batch);
                     if (batch.createdTasks > 0) Alarm.refresh(this);
                 }
             } catch (Exception ignored) {

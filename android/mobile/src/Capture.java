@@ -25,6 +25,47 @@ final class Capture {
     final List<Long> times = new ArrayList<>();
     boolean lines;
     int createdTasks;
+    private boolean matched;
+    private int pending, duplicates;
+
+    /** Volatile, user-initiated counters. No sender, message or notification ID is retained. */
+    static final class Probe {
+        private static final long WINDOW = 300000L;
+        private long start = -1, generation;
+        private int callbacks, empty, automatic, pending, duplicates, ignored, disconnects;
+
+        synchronized void reset(boolean enable, long now) {
+            generation++;
+            start = enable ? now : -1;
+            callbacks = empty = automatic = pending = duplicates = ignored = disconnects = 0;
+        }
+        synchronized long ticket(long now) {
+            return start >= 0 && now >= start && now - start < WINDOW ? generation : -1;
+        }
+        synchronized void record(long ticket, Capture batch) {
+            if (ticket != generation || start < 0 || !batch.matched) return;
+            callbacks++;
+            if (batch.texts.isEmpty()) empty++;
+            automatic += batch.createdTasks;
+            pending += batch.pending;
+            duplicates += batch.duplicates;
+            ignored += batch.texts.size() - batch.createdTasks - batch.pending - batch.duplicates;
+        }
+        synchronized void disconnected(long now) {
+            if (ticket(now) >= 0) disconnects++;
+        }
+        synchronized JSONObject status(boolean granted, long now) throws JSONException {
+            if (start < 0) return null;
+            if (!granted || now < start || now - start >= WINDOW * 2) {
+                reset(false, now);
+                return null;
+            }
+            return new JSONObject().put("seconds", Math.max(0, (WINDOW - (now - start) + 999) / 1000))
+                .put("callbacks", callbacks).put("empty", empty).put("automatic", automatic)
+                .put("pending", pending).put("duplicates", duplicates).put("ignored", ignored)
+                .put("disconnects", disconnects);
+        }
+    }
 
     Capture(String title, long posted) {
         this.title = clean(title);
@@ -55,17 +96,19 @@ final class Capture {
     interface Reader { void load(Capture capture); }
 
     String process(Store store, Reader reader) throws JSONException {
+        matched = false;
+        int old = 0;
+        pending = duplicates = createdTasks = 0;
         JSONObject config = Inbox.settings(store);
         if (config.getJSONArray("sources").length() == 0) return "尚未添加聊天";
         if (generic(title)) return "缺少具体聊天标题";
         String source = Inbox.allowed(config, title) ? title : stripCount(title);
         if (!Inbox.allowed(config, source)) return "聊天标题未匹配";
+        matched = true;
         JSONObject since = config.optJSONObject("since");
         long start = since == null ? 0 : since.optLong(source);
         reader.load(this);
         if (texts.isEmpty()) return "未收到可读取的正文";
-        int pending = 0, duplicates = 0, old = 0;
-        createdTasks = 0;
         for (int i = 0; i < texts.size(); i++) {
             long when = times.get(i);
             if (when < start) { old++; continue; }

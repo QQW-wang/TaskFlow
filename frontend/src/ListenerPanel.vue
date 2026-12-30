@@ -22,6 +22,16 @@ type Link = Device & {
   android?: string
   result?: string
   time?: number
+  probe?: {
+    seconds: number
+    callbacks: number
+    empty: number
+    automatic: number
+    pending: number
+    duplicates: number
+    ignored: number
+    disconnects: number
+  }
 }
 const link = ref<Link>({ phase: 'idle' })
 const hint = computed(() => settingHint(link.value))
@@ -44,6 +54,13 @@ function refresh(repair = false) {
   try {
     const app = window.TaskFlowMobile
     link.value = JSON.parse(repair ? app.repairListener() : app.listenerStatus())
+  } catch {
+    link.value = { phase: 'unavailable' }
+  }
+}
+function diagnose(enable: boolean) {
+  try {
+    link.value = JSON.parse(window.TaskFlowMobile.listenerDiagnostic(enable))
   } catch {
     link.value = { phase: 'unavailable' }
   }
@@ -116,6 +133,28 @@ onUnmounted(() => {
       </p>
       <small>未豁免也能正常接收通知。仅在反复漏收时尝试调整，放宽限制可能增加耗电。</small>
     </details>
+    <section v-if="link.granted && (link.probe || (connected && count))" class="state">
+      <b>名单内通知诊断</b>
+      <small>只统计数量，不保存聊天名或正文。原识别模式照常工作。可锁屏后用虚构消息测试。</small>
+      <template v-if="link.probe">
+        <span>
+          {{ link.probe.seconds ? '剩余 ' + link.probe.seconds + ' 秒' : '诊断结束' }} · 监听断开
+          {{ link.probe.disconnects }} 次
+        </span>
+        <span>匹配通知 {{ link.probe.callbacks }} 次 · 无正文 {{ link.probe.empty }} 次</span>
+        <span>自动处理 {{ link.probe.automatic }} 条 · 待确认 {{ link.probe.pending }} 条</span>
+        <span>重复 {{ link.probe.duplicates }} 条 · 过滤或历史 {{ link.probe.ignored }} 条</span>
+        <small v-if="!link.probe.callbacks">
+          暂未匹配。请检查 QQ 是否显示具体聊天标题、聊天名单和监听状态。
+        </small>
+        <small v-else-if="link.probe.empty">请检查 QQ 通知是否允许显示消息正文。</small>
+        <small>一条通知可能包含多条消息。结束后可查看 5 分钟，进程退出会清除统计。</small>
+        <button type="button" @click="diagnose(false)">
+          {{ link.probe.seconds ? '停止并清除统计' : '清除统计' }}
+        </button>
+      </template>
+      <button v-else type="button" class="accent" @click="diagnose(true)">开始 5 分钟诊断</button>
+    </section>
     <footer>
       <button v-if="problem" type="button" class="primary" @click="refresh(true)">
         <RefreshCw />

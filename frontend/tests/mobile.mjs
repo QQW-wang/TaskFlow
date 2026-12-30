@@ -357,9 +357,14 @@ async function captureTests() {
   const capture = (data) => api('capture', 'POST', data)
   const base = Date.now() + 10
   const body = '请明天下午三点提交周报'
+  const probe = (ms, data = {}) => api('probe', 'POST', { now: base + ms, ...data })
+  assert.equal(await probe(0), null)
+  assert.equal((await probe(0, { start: true })).seconds, 300)
   for (const title of ['课程群2', 'XX课程群', 'QQ', '']) {
-    await capture({ title, body })
+    await capture({ title, body, now: base })
   }
+  assert.equal((await probe(0)).callbacks, 0)
+  await capture({ title: '课程群', now: base })
   await capture({ title: '课程群', body, posted: base - 10000 })
   assert.equal((await api('/tasks')).length, 0)
   await Promise.all(
@@ -373,6 +378,12 @@ async function captureTests() {
   )
   let tasks = await api('/tasks')
   assert.equal(tasks.length, 120)
+  const counted = await probe(1000, { lost: true })
+  assert.deepEqual(counted, {
+    seconds: 299, callbacks: 121, empty: 1, automatic: 120,
+    pending: 0, duplicates: 0, ignored: 0, disconnects: 1,
+  })
+  assert(!JSON.stringify(counted).includes('课程群'))
   for (const name of names)
     assert.equal(tasks.filter((t) => t.description === '来自 QQ · ' + name).length, 40)
   const batch = {
@@ -390,6 +401,19 @@ async function captureTests() {
   await capture(batch)
   await capture(batch)
   assert.equal((await api('/tasks')).length, 122)
+  const mixed = await probe(2000)
+  assert(mixed.pending > 0 && mixed.duplicates > 0 && mixed.ignored > 0)
+  await capture({ title: '课程群', now: base + 300000 })
+  assert.equal((await probe(300000)).callbacks, mixed.callbacks)
+  assert.equal((await probe(300000)).seconds, 0)
+  assert.equal(await probe(600000), null)
+  await probe(0, { start: true })
+  await capture({ title: '课程群', posted: base + 1, restart: true })
+  assert.equal((await probe(2)).callbacks, 0)
+  assert.equal(await probe(3, { granted: false }), null)
+  assert.equal(await probe(4), null)
+  await probe(5, { start: true })
+  assert.equal(await probe(6, { start: false }), null)
   assert.equal((await api('/qq/summary')).pending[0], 2)
   const grouped = { title: '小王', body: '记得带伞\n请明天上午9点打印文件' }
   await capture(grouped)
@@ -540,6 +564,13 @@ async function ui() {
         remindersEnabled: () => false,
         manageReminders: () => {},
         listenerStatus: () => JSON.stringify(state),
+        listenerDiagnostic: (enable) => {
+          if (enable) state.probe = {
+            seconds: 300, callbacks: 0, empty: 0, pending: 0, automatic: 0, duplicates: 0, ignored: 0, disconnects: 0,
+          }
+          else delete state.probe
+          return JSON.stringify(state)
+        },
         repairListener: () => {
           Object.assign(state, { phase: 'waiting', attempts: 1, repair: true })
           return JSON.stringify(state)
@@ -748,6 +779,13 @@ async function ui() {
     await page.getByText('系统省电模式 · 无法读取').waitFor()
     await page.locator('.listener summary').click()
     const update = (patch) => page.evaluate((p) => window.setListener(p), patch)
+    await btn('开始 5 分钟诊断')
+    await page.getByText('暂未匹配。', { exact: false }).waitFor()
+    await update({ probe: { seconds: 250, callbacks: 2, empty: 1, pending: 1, automatic: 0, duplicates: 0, ignored: 0, disconnects: 0 } })
+    await page.getByText('匹配通知 2 次', { exact: false }).waitFor()
+    await page.getByText('请检查 QQ 通知是否允许显示消息正文。').waitFor()
+    await btn('停止并清除统计')
+    await page.getByRole('button', { name: '开始 5 分钟诊断' }).waitFor()
     await update({ phase: 'timeout', stage: 'initial', attempts: 2 })
     await page.getByText('监听连接超时').waitFor()
     await page.getByText('iQOO / vivo').waitFor()

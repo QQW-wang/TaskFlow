@@ -86,6 +86,9 @@ public final class Home extends Activity {
         }
 
         @JavascriptInterface public String listenerStatus() { return Listener.status(Home.this); }
+        @JavascriptInterface public String listenerDiagnostic(boolean enable) {
+            return Listener.diagnose(Home.this, enable);
+        }
 
         @JavascriptInterface public void retryListener() { Listener.retry(Home.this); }
 

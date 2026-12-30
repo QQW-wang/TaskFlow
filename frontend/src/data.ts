@@ -39,6 +39,7 @@ declare global {
       takeShortcut?(): string
       manageReminders(): void
       listenerStatus(): string
+      listenerDiagnostic(enable: boolean): string
       syncStatus(): string
       backupFile(kind: string, content: string): void
       backupStatus(): string
