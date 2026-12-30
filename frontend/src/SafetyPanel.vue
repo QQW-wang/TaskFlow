@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, shallowRef, computed, onMounted, onUnmounted } from 'vue'
+import { ref, shallowRef, computed, onMounted, onUnmounted, watch } from 'vue'
 import { ArchiveRestore, ShieldCheck, Download, Trash2 } from '@lucide/vue'
 import { api, mobile } from './data'
 import { compareArchive, validate, seal, unseal, csv, subset, type Archive } from './archive'
@@ -36,12 +36,26 @@ const points = ref<Point[]>([]),
   input = ref<HTMLInputElement>(),
   file = ref<File>()
 const tab = ref(props.initialAuto ? '自动备份' : '备份与恢复')
+let inputVersion = 0
+watch(
+  [action, preview, scope, mode, file, password, copyId],
+  () => {
+    inputVersion++
+    confirm.value = false
+  },
+  { flush: 'sync' },
+)
+function checkInput(version: number) {
+  if (version !== inputVersion) throw Error('恢复内容已变化，请重新预览并确认')
+}
 const selected = computed(() => preview.value && subset(preview.value, scope.value))
 const difference = computed(
   () => baseline.value && selected.value && compareArchive(baseline.value, selected.value),
 )
-async function showPreview(archive: Archive) {
+async function showPreview(archive: Archive, version = inputVersion) {
+  checkInput(version)
   const local = await api<Archive>('/backups/current')
+  checkInput(version)
   reset('preview')
   baseline.value = local
   preview.value = archive
@@ -123,6 +137,7 @@ function updateApp() {
   })
 }
 async function execute() {
+  const version = inputVersion
   if (action.value === 'export') {
     if (password.value !== again.value) throw Error('两次密码不一致')
     const text = await seal(await api<Archive>('/backups/current'), password.value)
@@ -141,24 +156,42 @@ async function execute() {
       : mobile
         ? await native('read')
         : await file.value!.text()
+    checkInput(version)
     const archive = await unseal(text, password.value)
-    await showPreview(archive)
+    await showPreview(archive, version)
   } else if (action.value === 'preview' && selected.value) {
+    const archive = selected.value
+    const restoreMode = mode.value
+    let expected: string | undefined
     if (mode.value === 'replace') {
       if (!confirm.value || !baseline.value || scope.value !== 'all') return
-      const local = await api<Archive>('/backups/current')
+      confirm.value = false
+      const check = await api<{ archive: Archive; baseline: string }>('/backups/baseline')
+      checkInput(version)
+      if (!/^[a-f0-9]{64}$/.test(check.baseline)) throw Error('无法核对当前数据，请更新应用后重试')
+      const local = check.archive
+      expected = check.baseline
       const diff = compareArchive(baseline.value, local)
       if (diff.added || diff.changed || diff.outside) {
         baseline.value = local
-        confirm.value = false
         throw Error('预览期间本机数据已变化，已刷新对比，请重新核对后确认。')
       }
     }
-    const result = await api<{ changed: number }>('/backups/restore', 'POST', {
-      mode: mode.value,
-      archive: selected.value,
-    })
-    const replaced = mode.value === 'replace'
+    let result: { changed: number }
+    try {
+      result = await api<{ changed: number }>('/backups/restore', 'POST', {
+        mode: restoreMode,
+        archive,
+        baseline: expected,
+      })
+    } catch (e) {
+      if (expected && inputVersion === version) {
+        const updated = await api<Archive>('/backups/current')
+        if (inputVersion === version) baseline.value = updated
+      }
+      throw e
+    }
+    const replaced = restoreMode === 'replace'
     reset()
     emit('restored')
     notice.value =
@@ -218,6 +251,7 @@ onMounted(() => {
   }, 2000)
 })
 onUnmounted(() => {
+  inputVersion++
   clearInterval(timer)
   delete window.taskFlowFile
 })
@@ -245,8 +279,8 @@ onUnmounted(() => {
       <section class="intro" v-if="mobile">
         <b>TaskFlow · 本地升级</b>
         <p>
-          请先导出外部备份，再选择来源可信的新版
-          APK。核对新旧版本和 SHA-256 后，点「备份并继续」创建升级前快照，再由系统确认安装。
+          请先导出外部备份，再选择来源可信的新版 APK。核对新旧版本和 SHA-256
+          后，点「备份并继续」创建升级前快照，再由系统确认安装。
           取消核对不会创建快照。快照只能恢复数据，不能降级应用。
         </p>
         <button class="accent" :disabled="busy" @click="updateApp">选择新版安装包</button>
@@ -349,6 +383,7 @@ onUnmounted(() => {
           v-if="action === 'import' && !mobile"
           ref="input"
           type="file"
+          :disabled="busy"
           accept=".tfbackup"
           required
           @change="file = input?.files?.[0]"
@@ -357,6 +392,7 @@ onUnmounted(() => {
           备份密码
           <input
             v-model="password"
+            :disabled="busy"
             type="password"
             minlength="10"
             autocomplete="off"
@@ -366,7 +402,7 @@ onUnmounted(() => {
         </label>
         <label v-if="action === 'export'">
           确认密码
-          <input type="password" v-model="again" required autocomplete="off" />
+          <input type="password" v-model="again" :disabled="busy" required autocomplete="off" />
         </label>
       </template>
       <p v-if="action === 'csv'">
@@ -405,7 +441,7 @@ onUnmounted(() => {
         </label>
         <p v-if="mode === 'merge'">相同标识的现有记录保持不变，包括回收站中的任务。</p>
         <label v-else class="inline danger">
-          <input type="checkbox" v-model="confirm" required />
+          <input type="checkbox" v-model="confirm" required :disabled="busy" />
           确认覆盖项目、任务及专注历史，移除备份以外的记录
         </label>
         <small>

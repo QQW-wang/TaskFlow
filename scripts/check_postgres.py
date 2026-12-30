@@ -55,6 +55,24 @@ async def exercise():
             assert len({r.json()["id"] for r in replies}) == 1
             assert len((await client.get(focus, headers=headers)).json()) == 1
             print("PostgreSQL: eight focus retries produced one record")
+            backup = "/api/v1/backups"
+            state = (await client.get(backup + "/baseline", headers=headers)).json()
+            await create_task(client, headers, title="核对后新建")
+            stale = await client.post(backup + "/restore", headers=headers,
+                                      json={"mode": "replace", **state})
+            assert stale.status_code == 409
+            assert not (await client.get(backup, headers=headers)).json()
+            fresh = (await client.get(backup + "/baseline", headers=headers)).json()
+            assert len(fresh["archive"]["records"]) == 6
+            replace = {"mode": "replace", "baseline": fresh["baseline"], "archive": state["archive"]}
+            responses = await asyncio.gather(*(
+                client.post(backup + "/restore", headers=headers, json=replace) for _ in range(2)
+            ))
+            assert sorted(r.status_code for r in responses) == [200, 409]
+            current = (await client.get(backup + "/current", headers=headers)).json()
+            assert current["records"] == state["archive"]["records"]
+            assert len((await client.get(backup, headers=headers)).json()) == 1
+            print("PostgreSQL: stale restore blocked, competing restores committed exactly once")
     finally:
         await engine.dispose()
 

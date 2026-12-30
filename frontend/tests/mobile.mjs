@@ -673,6 +673,42 @@ async function ui() {
     await page.getByLabel('确认密码').fill(pass)
     await btn('确认导出')
     await page.getByText('加密备份已导出', { exact: false }).waitFor()
+    const beforeCancel = (await api('/backups/current')).records
+    const pointsBeforeCancel = await api('/backups')
+    await btn('导入备份')
+    await page.getByLabel('备份密码').fill(pass + 'wrong')
+    await btn('解密并预览')
+    await page.getByText('密码错误或备份损坏，未进行恢复').waitFor()
+    await page.getByLabel('备份密码').fill(pass)
+    await btn('解密并预览')
+    await page.getByText('保留本机差异', { exact: false }).waitFor()
+    await page.locator('.safety').getByRole('button', { name: '取消' }).click()
+    assert.deepEqual((await api('/backups/current')).records, beforeCancel)
+    assert.deepEqual(await api('/backups'), pointsBeforeCancel)
+    await btn('导入备份')
+    await page.getByLabel('备份密码').fill(pass)
+    await btn('解密并预览')
+    await page.getByText('保留本机差异', { exact: false }).waitFor()
+    await page.getByLabel('恢复方式').selectOption('replace')
+    await page.getByLabel('确认覆盖项目', { exact: false }).check()
+    await page.evaluate(() => {
+      const call = window.TaskFlowMobile.request
+      window.TaskFlowMobile.request = async (path, method, data) => {
+        if (path === '/backups/restore') {
+          window.TaskFlowMobile.request = call
+          await call('/focus', 'POST', JSON.stringify({ minutes: 20, task_id: null }))
+        }
+        return call(path, method, data)
+      }
+    })
+    await btn('确认恢复')
+    await page.getByText('已停止替换', { exact: false }).waitFor()
+    assert(await page.getByRole('button', { name: '确认恢复' }).isDisabled())
+    assert.equal((await api('/focus')).length, 1)
+    await page.getByLabel('确认覆盖项目', { exact: false }).check()
+    await btn('确认恢复')
+    await page.getByText('恢复完成，请检查记录和同步设置').waitFor()
+    assert.equal((await api('/focus')).length, 0)
     await btn('导入备份')
     await page.getByLabel('备份密码').fill(pass)
     await btn('解密并预览')

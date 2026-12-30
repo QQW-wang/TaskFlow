@@ -84,6 +84,10 @@ final class Backup {
         JSONObject archive = input.getJSONObject("archive");
         String mode = input.getString("mode");
         check(archive.getInt("format")==1 && mode.matches("merge|replace"), "不支持的备份版本");
+        if ("replace".equals(mode) && input.has("baseline")) {
+            check(checksum(SyncData.records(store,true).toString()).equals(input.getString("baseline")),
+                "确认后本机数据已变化，已停止替换，请重新核对");
+        }
         JSONArray incoming = archive.getJSONArray("records");
         check(incoming.length()<=20000, "备份记录过多");
         JSONArray result = mode.equals("merge") ? SyncData.records(store,true) : new JSONArray();
@@ -129,6 +133,10 @@ final class Backup {
                         .put("reason",r[2]).put("tasks",Integer.parseInt(r[3])));
                 return list;
             case "GET /backups/current": return current(store);
+            case "GET /backups/baseline":
+                JSONObject snapshot=current(store);
+                return new JSONObject().put("archive",snapshot)
+                    .put("baseline",checksum(snapshot.getJSONArray("records").toString()));
             case "POST /backups/save": return new JSONObject().put("id",save(store,"manual"));
             case "POST /backups/save?daily=true": return new JSONObject().put("id",save(store,"daily"));
             case "POST /backups/restore": return restore(store,data);

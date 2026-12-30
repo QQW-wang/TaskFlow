@@ -200,6 +200,7 @@ test('完整替换前本机数据有变化时取消确认，刷新差异，不�
     ref({}),
     async (path) => {
       calls.push(path)
+      if (path === '/backups/baseline') return { archive: local, baseline: 'f'.repeat(64) }
       return path === '/backups/current' ? local : []
     },
     t,
@@ -219,13 +220,61 @@ test('完整替换前本机数据有变化时取消确认，刷新差异，不�
   assert(!calls.includes('/backups/restore'))
 })
 
+test('等待替换核对时取消、切换范围或改选备份都使旧确认失效', async (t) => {
+  globalThis.window = {
+    TaskFlowMobile: { listenerStatus: () => '{}', remindersEnabled: () => false },
+    setInterval: () => 0,
+  }
+  const snapshot = { format: 1, created: 1, records: [] }
+  const calls = []
+  let finish
+  const s = panel(
+    'SafetyPanel',
+    ref({}),
+    async (path) => {
+      calls.push(path)
+      if (path === '/backups/baseline')
+        return new Promise((resolve) => {
+          finish = resolve
+        })
+      return path === '/backups/current' ? snapshot : []
+    },
+    t,
+  )
+  for (const change of [
+    () => s.reset(),
+    () => {
+      s.scope.value = 'task'
+    },
+    () => {
+      s.preview.value = { ...snapshot, created: 2 }
+    },
+    () => {
+      s.mode.value = 'merge'
+      s.mode.value = 'replace'
+    },
+  ]) {
+    await s.showPreview(snapshot)
+    s.mode.value = 'replace'
+    s.confirm.value = true
+    const pending = s.execute()
+    change()
+    finish({ archive: snapshot, baseline: 'f'.repeat(64) })
+    await assert.rejects(pending, /重新预览并确认/)
+    assert.equal(s.confirm.value, false)
+  }
+  assert(!calls.includes('/backups/restore'))
+})
+
 test('旧版倒计时升级后复用同一标识，重试不覆盖其他页面新开的一轮', async (t) => {
   const original = { window: globalThis.window, localStorage: globalThis.localStorage }
   let raw = JSON.stringify([15, 900, Date.now() - 2000, 7])
   globalThis.window = { setInterval: () => 0, addEventListener() {}, removeEventListener() {} }
   globalThis.localStorage = {
     getItem: () => raw,
-    setItem: (_, value) => { raw = value },
+    setItem: (_, value) => {
+      raw = value
+    },
   }
   const calls = []
   const next = [25, 1500, Date.now() + 1500000, null, 'a'.repeat(32)]

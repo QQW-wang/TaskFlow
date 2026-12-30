@@ -11,7 +11,7 @@ from app.api.deps import CurrentUser, DbSession
 from app.api.v1.sync import guard_edit
 from app.models import Backup, SyncLink, User
 from app.services.backups import pack, protect
-from app.services.sync import UID, Change, apply, decode, snapshot
+from app.services.sync import UID, Change, Digest, apply, decode, digest, snapshot
 
 
 def no_store(response: Response):
@@ -36,6 +36,7 @@ class Archive(BaseModel):
 class Restore(BaseModel):
     mode: Literal["merge", "replace"]
     archive: Archive
+    baseline: Digest | None = None
 
 
 async def lock(db, owner):
@@ -70,6 +71,12 @@ async def current(db: DbSession, user: CurrentUser):
     return pack(values)
 
 
+@router.get("/baseline")
+async def baseline(db: DbSession, user: CurrentUser):
+    archive = await current(db, user)
+    return {"archive": archive, "baseline": digest(archive["records"])}
+
+
 @router.get("/{key}")
 async def read(key: int, db: DbSession, user: CurrentUser):
     item = await db.scalar(
@@ -94,6 +101,9 @@ async def remove(key: int, db: DbSession, user: CurrentUser):
 async def restore(data: Restore, db: DbSession, user: CurrentUser):
     await lock(db, user.id)
     rows, values = await snapshot(db, user.id)
+    if data.mode == "replace" and data.baseline is not None:
+        if data.baseline != digest(pack(values)["records"]):
+            raise HTTPException(409, "确认后本机数据已变化，已停止替换，请重新核对")
     writes = {}
     names = set()
     for record in data.archive.records:

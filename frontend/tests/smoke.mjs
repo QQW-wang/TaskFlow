@@ -99,11 +99,19 @@ try {
   })
   await page.route('**/api/v1/backups/98765', (route) => route.fulfill({ json: { encrypted } }))
   await btn('数据安全中心')
+  let restores = 0
+  page.on('request', (req) => {
+    if (req.url().endsWith('/backups/restore')) restores++
+  })
   await btn('解密')
+  await fill('备份密码', pass + 'wrong')
+  await btn('解密并预览')
+  await page.getByText('密码错误或备份损坏，未进行恢复').waitFor()
   await fill('备份密码', pass)
   await btn('解密并预览')
   await page.getByText('1 个项目 · 0 项任务', { exact: false }).waitFor()
   await btn('取消')
+  assert.equal(restores, 0)
   const savedFile = page.waitForEvent('download')
   await btn('下载')
   const download = await savedFile
@@ -113,7 +121,30 @@ try {
   await page.getByText('已创建手动备份').waitFor()
   await btn('预览')
   await page.getByText('3 项任务', { exact: false }).waitFor()
-  await btn('取消')
+  await page.getByLabel('恢复方式').selectOption('replace')
+  await page.getByLabel('确认覆盖项目', { exact: false }).check()
+  await page.route(
+    '**/api/v1/backups/restore',
+    async (route) => {
+      const request = route.request()
+      assert.match(request.postDataJSON().baseline, /^[a-f0-9]{64}$/)
+      const edit = await page.request.post(new URL('/api/v1/projects', request.url()).href, {
+        headers: { authorization: request.headers().authorization },
+        data: { name: '核对后新增项目', color: '#112233' },
+      })
+      assert.equal(edit.status(), 201)
+      await route.continue()
+    },
+    { times: 1 },
+  )
+  await btn('确认恢复')
+  await page.getByText('已停止替换', { exact: false }).waitFor()
+  assert(await page.getByRole('button', { name: '确认恢复' }).isDisabled())
+  await page.getByText('将移除备份外的 1 条本机记录。').waitFor()
+  await page.getByLabel('确认覆盖项目', { exact: false }).check()
+  await btn('确认恢复')
+  await page.getByText('恢复完成，请检查记录和同步设置').waitFor()
+  assert.equal(restores, 2)
   await btn('关闭')
   await quick.fill('今天09:00 复习异步编程 #学习 !高')
   await quick.press('Enter')

@@ -7,6 +7,33 @@ API = "/api/v1"
 B = API + "/backups"
 
 
+async def test_atomic_replace_baseline_preserves_late_edits(phone, client):
+    user = await register_and_login(client)
+    task = await create_task(client, user)
+    snapshot = (await client.get(B + "/baseline", headers=user)).json()
+    path = API + "/tasks/" + str(task["id"])
+    await client.patch(path, headers=user, json={"title": "核对后修改"})
+    result = await client.post(B + "/restore", headers=user, json={"mode": "replace", **snapshot})
+    assert result.status_code == 409
+    assert (await client.get(path, headers=user)).json()["title"] == "核对后修改"
+    assert not (await client.get(B, headers=user)).json()
+    fresh = (await client.get(B + "/baseline", headers=user)).json()
+    snapshot["baseline"] = fresh["baseline"]
+    result = await client.post(B + "/restore", headers=user, json={"mode": "replace", **snapshot})
+    assert result.status_code == 200
+    assert (await client.get(path, headers=user)).json()["title"] == task["title"]
+
+    phone("/tasks", "POST", title="手机")
+    copy = phone("/backups/baseline")
+    phone("/focus", "POST", minutes=20, task_id=None)
+    with pytest.raises(AssertionError, match="已停止替换"):
+        phone("/backups/restore", "POST", mode="replace", **copy)
+    assert len(phone("/focus")) == 1 and not phone("/backups")
+    copy["baseline"] = phone("/backups/baseline")["baseline"]
+    phone("/backups/restore", "POST", mode="replace", **copy)
+    assert not phone("/focus") and len(phone("/backups")) == 1
+
+
 async def test_isolation_retention_and_rollback(client):
     user = await register_and_login(client)
     other = await register_and_login(client, email="other@test.com", username="other")
