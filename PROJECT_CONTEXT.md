@@ -2,11 +2,17 @@
 
 ## 接手摘要
 
-- **项目**　[QQW-wang/TaskFlow](https://github.com/QQW-wang/TaskFlow)。当前工作树为 **3.8 恢复前二次核对版**，尚未推送。当前分支 `feature/android-standalone` 仍指向 `75ad622`（2.3.1）。2.4 已推送至 `release/v2.4`，2.5 和 2.6 已合并推送至 [release/v2.6](https://github.com/QQW-wang/TaskFlow/tree/release/v2.6)。请保留现有工作树及新增文件。
-- **构建产物**　`dist/TaskFlow-Mobile-3.8.apk` 是手机独立版，`frontend/dist/` 是配套电脑端页面。`dist/TaskFlow-QQ-2.1.apk` 是旧助手。构建产物均未随源码入库。
+- **项目**　[QQW-wang/TaskFlow](https://github.com/QQW-wang/TaskFlow)。当前工作树为 **3.9 提醒可靠性增强版**，尚未推送。当前分支 `feature/android-standalone` 仍指向 `75ad622`（2.3.1）。2.4 已推送至 `release/v2.4`，2.5 和 2.6 已合并推送至 [release/v2.6](https://github.com/QQW-wang/TaskFlow/tree/release/v2.6)。请保留现有工作树及新增文件。
+- **构建产物**　`dist/TaskFlow-Mobile-3.9.apk` 是手机独立版，`frontend/dist/` 是配套电脑端页面。`dist/TaskFlow-QQ-2.1.apk` 是旧助手。构建产物均未随源码入库。
 - **核心目标**　手机独立管理任务，即使电脑关机也能从已授权的 QQ 系统通知中识别任务。当前采用本地规则，暂不接入大模型。
-- **当前进度**　3.8 完整替换前在事务内复查本机记录，输入变化后须重新确认。已支持离线任务、QQ 规则、日程、专注、桌面组件、加密备份和局域网双向同步。手机自动备份与自动同步默认关闭，独立设置。历史版本见 [更新记录](CHANGELOG.md)。
-- **下一步**　在测试手机预览恢复后新增任务并切换备份，核对撤销和重新确认。按[路线图](ROADMAP.md)在专用测试设备复验升级、恢复、真实局域网、跨品牌锁屏提醒与 [TF-001](KNOWN_ISSUES.md#tf-001) 的 iQOO 监听问题。
+- **当前进度**　3.9 页面恢复时补发两小时内每项任务的最近提醒，合并多项提示，安卓调度异常时有限重试。已支持离线任务、QQ 规则、日程、专注、桌面组件、加密备份和局域网双向同步。手机自动备份与自动同步默认关闭，独立设置。历史版本见 [更新记录](CHANGELOG.md)。
+- **下一步**　测试机上核对锁屏唤醒、延后和关闭系统通知后的页内提醒。按[路线图](ROADMAP.md)在专用测试设备复验升级、恢复、真实局域网、跨品牌锁屏提醒与 [TF-001](KNOWN_ISSUES.md#tf-001) 的 iQOO 监听问题。
+
+## 3.9 本地交接
+
+安卓 versionCode 20、电脑 API 3.9.0，3.8 同签名，未新增权限或数据库字段。见 [TF-008](KNOWN_ISSUES.md#tf-008)。pytest 39 项，前端 42 项，两端构建和签名预检通过。电脑 Edge 与 APK 页面均验证错过 20 分钟的任务只补最新一次，刷新不重复；Java 验证重试间隔及上限，模拟数据覆盖已响铃、延后、会话存储不可用。未验证安卓实际调度、锁屏、跨品牌或真实局域网。
+
+源码检查点为 dist/TaskFlow-3.9-source.zip。仅含项目源码、文档和测试，不含个人配置、签名、数据库、依赖和构建产物。未安装、发布、推送或合并。
 
 ## 3.8 本地交接
 

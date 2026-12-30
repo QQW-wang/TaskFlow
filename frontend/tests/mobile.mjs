@@ -234,6 +234,8 @@ async function logic() {
     reminder_minutes: 10,
   })
   const alarms = (now) => api('alarms', 'POST', { now })
+  for (const [attempts, delay] of [60000, 300000, 900000, 0, 0].entries())
+    assert.equal(await api('alarmRetry', 'POST', { attempts }), delay)
   assert.deepEqual(await alarms(trigger - 1), { next: trigger, count: 0 })
   await api('/tasks/' + alarm.id, 'PATCH', { status: 'done' })
   assert.equal((await alarms(trigger)).count, 0)
@@ -816,6 +818,19 @@ async function ui() {
     await page.reload()
     await dock('全部')
     await page.locator('.summary').filter({ hasText: '填写课程问卷' }).waitFor()
+    await api('/tasks', 'POST', {
+      title: '手机补提醒样例',
+      due_date: new Date(Date.now() - 20 * 60000).toISOString(),
+      reminder_minutes: 0,
+      schedule: { start: null, minutes: 25, alerts: [-15] },
+    })
+    await page.reload()
+    await page.locator('.toast').filter({ hasText: '逾期提醒 · 手机补提醒样例' }).waitFor()
+    await closeToast()
+    await page.reload()
+    await dock('全部')
+    await page.locator('.summary').filter({ hasText: '手机补提醒样例' }).waitFor()
+    assert.equal(await page.locator('.toast').filter({ hasText: '手机补提醒样例' }).count(), 0)
     assert.deepEqual(remote, [])
     assert.deepEqual(errors, [])
     console.log('Packaged mobile interface OK, no external requests')

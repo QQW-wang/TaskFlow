@@ -272,6 +272,21 @@ try {
   assert.match(attempts[0], /^[0-9a-f]{32}$/)
   assert.deepEqual(attempts, [attempts[0], attempts[0]])
   assert.equal(await page.getByRole('button', { name: '重试保存' }).count(), 0)
+  const lateTask = await page.request.post('http://127.0.0.1:18239/api/v1/tasks', {
+    headers: { authorization: (await retried).request().headers().authorization },
+    data: {
+      title: '电脑补提醒样例',
+      due_date: new Date(Date.now() - 20 * 60000).toISOString(),
+      reminder_minutes: 0,
+      schedule: { start: null, minutes: 25, alerts: [-15] },
+    },
+  })
+  assert.equal(lateTask.status(), 201)
+  await page.reload()
+  await page.locator('.toast').filter({ hasText: '逾期提醒 · 电脑补提醒样例' }).waitFor()
+  await page.reload()
+  await page.locator('.account').waitFor()
+  assert.equal(await page.locator('.toast').filter({ hasText: '电脑补提醒样例' }).count(), 0)
   await page.locator('.account').click()
   await btn('退出登录')
   await btn('还没有账号？免费注册')

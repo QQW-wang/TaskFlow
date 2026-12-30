@@ -9,6 +9,13 @@ final class Reminders {
     int count;
     String firstTitle;
 
+    static long retryDelay(int attempts) {
+        if (attempts == 0) return 60000L;
+        if (attempts == 1) return 300000L;
+        if (attempts == 2) return 900000L;
+        return 0;
+    }
+
     final java.util.List<JSONObject> deliveries = new java.util.ArrayList<>();
     final java.util.Set<String> active = new java.util.HashSet<>();
 

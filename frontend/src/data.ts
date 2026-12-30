@@ -22,6 +22,9 @@ export type Task = {
   deleted_at: string | null
   created_at: string
   reminder_minutes: number | null
+  // Native Android delivery state, never sent in backup or sync payloads.
+  reminded_at?: number
+  snoozed_until?: number
   schedule?: { start: string | null; minutes: number; alerts: number[] } | null
   repeat_rule: string | null
   sort_order: number

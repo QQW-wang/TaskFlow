@@ -50,6 +50,7 @@ import SyncPanel from './SyncPanel.vue'
 import SafetyPanel from './SafetyPanel.vue'
 import { nextTick } from 'vue'
 import { useWorkspaceSync } from './sync'
+import { reminderQueue } from './reminders'
 
 const nav = [
   { name: '今天', icon: Sun },
@@ -199,6 +200,7 @@ async function login(u: User) {
   await refresh().catch(warn)
   void sync()
   await reload()
+  tick()
 }
 async function mutate(
   path: string,
@@ -326,24 +328,27 @@ function keyboard(e: KeyboardEvent) {
     document.querySelector<HTMLInputElement>('#search')?.focus()
   }
 }
+const dueNow = reminderQueue(() => sessionStorage)
 function tick() {
   now.value = Date.now()
-  if (mobile && reminders.value) return
-  for (const t of active.value) {
-    if (t.status === 'done' || !t.due_date || t.reminder_minutes === null) continue
-    for (const offset of new Set([t.reminder_minutes, ...(t.schedule?.alerts ?? [])])) {
-      const delta = now.value - Date.parse(t.due_date) + offset * 60000
-      const k = ['tf-notified', t.owner_id, t.id, t.due_date, offset].join('-')
-      if (delta >= 0 && delta < 60000 && !sessionStorage.getItem(k)) {
-        sessionStorage.setItem(k, '1')
-        notify((offset < 0 ? '逾期提醒' : '任务提醒') + ' · ' + t.title)
-        if ('Notification' in window && Notification.permission === 'granted') {
-          try {
-            new Notification('TaskFlow', { body: t.title })
-          } catch {}
-        }
-      }
-    }
+  if (!user.value || loading.value || (mobile && reminders.value)) return
+  const system = !mobile && 'Notification' in window && Notification.permission === 'granted'
+  if ((!system && document.hidden) || (message.value && undo.value)) return
+  const due = dueNow(active.value, now.value)
+  if (!due.length) return
+  const first = due[0]
+  const label =
+    due.length > 1 ? due.length + ' 项任务提醒' : first.overdue ? '逾期提醒' : '任务提醒'
+  const names = due.slice(0, 3).map(({ task }) => {
+    const letters = [...task.title]
+    return letters.length > 32 ? letters.slice(0, 32).join('') + '…' : task.title
+  })
+  const text = label + ' · ' + names.join('、') + (due.length > 3 ? ' 等' : '')
+  notify(text)
+  if (system) {
+    try {
+      new Notification('TaskFlow', { body: text })
+    } catch {}
   }
 }
 function enable() {
@@ -440,13 +445,21 @@ function shortcut() {
   }
 }
 function resume() {
+  const hadNative = reminders.value
   reminders.value = window.TaskFlowMobile.remindersEnabled()
-  tick()
-  void sync().then(shortcut)
+  void sync().then(async () => {
+    if (hadNative && !reminders.value) await reload()
+    tick()
+    shortcut()
+  })
+}
+function visibleAgain() {
+  if (document.hidden) return
+  void sync().then(tick)
 }
 onMounted(async () => {
   syncTimer = window.setInterval(sync, 5000)
-  document.addEventListener('visibilitychange', sync)
+  document.addEventListener('visibilitychange', visibleAgain)
   document.addEventListener('keydown', keyboard)
   timer = window.setInterval(tick, 15000)
   if (mobile) {
@@ -468,7 +481,7 @@ onUnmounted(() => {
   delete window.taskFlowBack
   window.removeEventListener('taskflow-resume', resume)
   clearInterval(syncTimer)
-  document.removeEventListener('visibilitychange', sync)
+  document.removeEventListener('visibilitychange', visibleAgain)
   clearInterval(timer)
   clearTimeout(toast)
   document.removeEventListener('keydown', keyboard)

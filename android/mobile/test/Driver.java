@@ -71,6 +71,7 @@ public final class Driver implements Store.Sql {
             case "notification":
                 return Reminders.action(store, data.getLong("id"), data.getLong("stamp"),
                     data.getBoolean("complete"), data.getLong("now"));
+            case "alarmRetry": return Reminders.retryDelay(data.getInt("attempts"));
             case "alarms":
                 Reminders plan = Reminders.collect(store, data.getLong("now"), data.optInt("interval", 0));
                 return new JSONObject().put("count", plan.count).put("next", plan.next);

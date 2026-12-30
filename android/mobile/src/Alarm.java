@@ -23,7 +23,7 @@ public final class Alarm extends BroadcastReceiver {
         Context app = context.getApplicationContext();
         worker.execute(() -> {
             queued.set(false);
-            schedule(app);
+            schedule(app, 0);
         });
     }
 
@@ -46,7 +46,7 @@ public final class Alarm extends BroadcastReceiver {
             } catch (Exception ignored) {
                 // An old notification can outlive the task.
             }
-            try { schedule(app); }
+            try { schedule(app, intent.getIntExtra("retry", 0)); }
             finally { pending.finish(); }
         });
     }
@@ -55,12 +55,16 @@ public final class Alarm extends BroadcastReceiver {
         return context.getSharedPreferences("reminders", Context.MODE_PRIVATE).getInt("interval", 0);
     }
 
-    private static void schedule(Context context) {
+    private static PendingIntent wakeup(Context context, int retry) {
+        return PendingIntent.getBroadcast(context, 0, new Intent(context, Alarm.class)
+            .putExtra("retry", retry), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    private static void schedule(Context context, int attempts) {
         TodayWidget.refresh(context);
         AlarmManager alarms = context.getSystemService(AlarmManager.class);
-        PendingIntent wake = PendingIntent.getBroadcast(context, 0, new Intent(context, Alarm.class),
-            PendingIntent.FLAG_IMMUTABLE);
         try {
+            PendingIntent wake = wakeup(context, 0);
             if (!enabled(context)) {
                 alarms.cancel(wake);
                 return;
@@ -72,8 +76,15 @@ public final class Alarm extends BroadcastReceiver {
             });
             if (plan.next == Long.MAX_VALUE) alarms.cancel(wake);
             else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, plan.next, wake);
-        } catch (Exception ignored) {
-            // Permission may have been revoked. Rescan on next resume or task edit.
+        } catch (Exception failure) {
+            long delay = Reminders.retryDelay(attempts);
+            if (delay == 0) return;
+            try {
+                if (enabled(context)) alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,
+                    System.currentTimeMillis() + delay, wakeup(context, attempts + 1));
+            } catch (RuntimeException unavailable) {
+                // The system may reject alarm scheduling. Foreground resume rescans.
+            }
         }
     }
 
@@ -97,6 +108,7 @@ public final class Alarm extends BroadcastReceiver {
             long id = task.getLong("id"), stamp = task.getLong("reminded_at");
             Notification note = new Notification.Builder(context, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_popup_reminder)
+                .setOnlyAlertOnce(true)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setContentTitle(stamp > java.time.Instant.parse(task.getString("due_date")).toEpochMilli()
                     ? "TaskFlow · 逾期提醒" : "TaskFlow · 任务提醒")
