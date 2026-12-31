@@ -7,6 +7,7 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import { join, resolve, delimiter } from 'node:path'
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
+import { checkQuick } from './checkQuick.mjs'
 import { unseal } from '../src/archive.ts'
 
 const tmp = resolve('.tmp/mobile-tests')
@@ -636,6 +637,7 @@ async function ui() {
     await snap('sync')
     await btn('关闭')
     await closeToast()
+    await checkQuick(page)
     for (const title of ['练习甲', '练习乙']) {
       await page.locator('.quick input').fill(title)
       await page.locator('.quick input').press('Enter')

@@ -47,7 +47,7 @@ const props = defineProps<{
   project: number | null
 }>()
 const emit = defineEmits<{
-  edit: [Partial<Task>]
+  edit: [Partial<Task>, (() => void)?]
   save: []
   patch: [Task, Partial<Task>]
   error: [unknown]
@@ -132,9 +132,10 @@ const groups = computed(() => {
     }))
     .filter((g) => mode.value === 1 || g.items.length)
 })
-const draft = computed(() => parse(quick.value))
+const draft = computed(() => parse(quick.value, props.now))
 async function add() {
-  const d = draft.value
+  const original = quick.value
+  const { review, ...d } = parse(original)
   if (!d.title || busy.value) return
   const plan =
     mode.value === 2
@@ -145,15 +146,16 @@ async function add() {
           ? day(props.now, 1)
           : null
   const data = { ...d, planned_date: d.planned_date || plan, project_id: props.project }
-  if (d.title !== quick.value.trim()) {
-    emit('edit', data)
-    quick.value = ''
+  if (review) {
+    emit('edit', data, () => {
+      if (quick.value === original) quick.value = ''
+    })
     return
   }
   busy.value = true
   try {
     await api('/tasks', 'POST', data)
-    quick.value = ''
+    if (quick.value === original) quick.value = ''
     emit('save')
   } catch (e) {
     emit('error', e)
@@ -348,10 +350,10 @@ const displayDate = (iso: string) =>
       <input
         maxlength="200"
         v-model="quick"
-        placeholder="添加任务，试试「明天下午3点读书 #学习 !高」"
+        placeholder="添加任务，试试「下周一下午三点读书 预计45分钟」"
       />
       <button :disabled="!quick.trim() || busy">
-        {{ draft.title !== quick.trim() ? '确认识别' : '添加' }}
+        {{ draft.review ? '确认识别' : '添加' }}
         <ArrowRight />
       </button>
     </form>

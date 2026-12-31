@@ -249,7 +249,9 @@ function patch(t: Task, data: Partial<Task>) {
     () => mutate('/tasks/' + t.id, 'PATCH', undoData, '已撤销'),
   )
 }
-function openEditor(seed: Partial<Task> = {}) {
+let clearQuick: (() => void) | undefined
+function openEditor(seed: Partial<Task> = {}, onSaved?: () => void) {
+  clearQuick = onSaved
   const p =
     view.value === '今天'
       ? today.value
@@ -259,6 +261,8 @@ function openEditor(seed: Partial<Task> = {}) {
   editing.value = { planned_date: p, project_id: project.value, ...seed }
 }
 function saved() {
+  if (editing.value) clearQuick?.()
+  clearQuick = undefined
   editing.value = undefined
   notify('任务已保存')
   reload()

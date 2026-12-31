@@ -139,12 +139,28 @@ export function local(iso: string) {
 export function due(t: Task) {
   return t.due_date ? day(t.due_date) : ''
 }
-export function parse(text: string) {
+function clockHour(raw: string) {
+  if (/^\d+$/.test(raw)) return Number(raw)
+  const names = '零一二三四五六七八九十'
+  if (raw === '两') return 2
+  if (raw === '十一' || raw === '十二') return raw === '十一' ? 11 : 12
+  return raw.length === 1 ? names.indexOf(raw) : -1
+}
+
+export function parse(text: string, now = Date.now()) {
+  const unchanged = (review: boolean) => ({
+    title: text.trim(),
+    priority: 'medium' as Level,
+    tags: [] as string[],
+    planned_date: null,
+    due_date: null,
+    review,
+  })
   const tags: string[] = []
   let priority: Level = 'medium',
     due_date: string | null = null,
     planned_date: string | null = null
-  const title = text
+  let title = text
     .replace(/(?:^|\s)[#＃]([^\s#＃]+)/g, (_, tag) => {
       tags.push(tag)
       return ' '
@@ -153,20 +169,66 @@ export function parse(text: string) {
       priority = v === '高' ? 'high' : v === '低' ? 'low' : 'medium'
       return ' '
     })
-    .replace(
-      /(今天|明天|后天)(?:\s*(上午|下午|晚上)?\s*(\d{1,2})(?:点|[:：])([0-5]\d)?分?)?/,
-      (match, date, part, h, m) => {
-        let hour = Number(h)
-        if (hour > 23) return match
-        if ((part === '下午' || part === '晚上') && hour < 12) hour += 12
-        planned_date = day(new Date(), ['今天', '明天', '后天'].indexOf(date))
-        if (h) due_date = new Date(planned_date + 'T' + pad(hour) + ':' + (m || '00')).toISOString()
-        return ' '
-      },
+  const dates = title.match(/今天|明天|后天|[本下]周[一二三四五六日天]/g) ?? []
+  const durations = [...title.matchAll(/预计\s*(\d+)\s*分钟/g)]
+  const reminders = [...title.matchAll(/提前\s*(\d+)\s*分钟提醒/g)]
+  if (dates.length > 1 || durations.length > 1 || reminders.length > 1) return unchanged(true)
+  if (dates[0]) {
+    const date = dates[0]
+    const weekday = '一二三四五六日'.indexOf(date.slice(-1).replace('天', '日'))
+    const offset = date.includes('周')
+      ? weekday - ((new Date(now).getDay() + 6) % 7) + (date.startsWith('下') ? 7 : 0)
+      : ['今天', '明天', '后天'].indexOf(date)
+    planned_date = day(now, offset)
+    const after = title.slice(title.indexOf(date) + date.length)
+    const clock = after.match(
+      /^\s*(上午|下午|晚上)?\s*([零一二两三四五六七八九十\d]+)(?:点(半|\d+分?)?|[:：](\d+))/,
     )
-    .trim()
+    let consumed = date
+    if (clock) {
+      const [, part, h, minute, colon] = clock
+      let hour = clockHour(h)
+      const m = minute === '半' ? 30 : Number(minute?.replace('分', '') ?? colon ?? 0)
+      if (
+        hour < 0 ||
+        hour > 23 ||
+        h.length > 2 ||
+        (part && (hour < 1 || hour > 12)) ||
+        (colon && colon.length !== 2) ||
+        m > 59 ||
+        (minute && minute.replace('分', '').length > 2) ||
+        /^[半零一二两三四五六七八九十\d:：]/.test(after.slice(clock[0].length))
+      )
+        return unchanged(true)
+      if (part && part !== '上午' && hour < 12) hour += 12
+      if (part === '上午' && hour === 12) hour = 0
+      const wall = planned_date + 'T' + pad(hour) + ':' + pad(m)
+      const instant = new Date(wall)
+      if (!Number.isFinite(instant.getTime()) || local(instant.toISOString()) !== wall)
+        return unchanged(true)
+      due_date = instant.toISOString()
+      consumed += clock[0]
+    } else if (/^\s*(上午|下午|晚上|中午|凌晨|\d+\s*[:：点])/.test(after)) return unchanged(true)
+    title = title.replace(consumed, ' ')
+    if (/\d+[:：]\d+|[一二两三四五六七八九十\d]点/.test(title)) return unchanged(true)
+  }
+  const minutes = Number(durations[0]?.[1])
+  const lead = Number(reminders[0]?.[1])
+  if (durations.length) {
+    if (minutes < 1 || minutes > 1440) return unchanged(true)
+    title = title.replace(durations[0][0], ' ')
+  }
+  if (reminders.length) {
+    if (!due_date || lead > 10080) return unchanged(true)
+    title = title.replace(reminders[0][0], ' ')
+  }
+  title = title.trim()
+  if (!title) return unchanged(true)
   return {
     title,
+    review: title !== text.trim(),
+    ...(durations.length ? { schedule: { start: null, minutes, alerts: [] } } : {}),
+    ...(reminders.length ? { reminder_minutes: lead } : {}),
     priority: priority as Level,
     tags: [...new Set(tags)],
     due_date: due_date as string | null,

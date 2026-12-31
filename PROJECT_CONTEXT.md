@@ -2,11 +2,17 @@
 
 ## 接手摘要
 
-- **项目**　[QQW-wang/TaskFlow](https://github.com/QQW-wang/TaskFlow)。当前工作树为 **3.10 名单内通知诊断版**，尚未推送。当前分支 `feature/android-standalone` 仍指向 `75ad622`（2.3.1）。2.4 已推送至 `release/v2.4`，2.5 和 2.6 已合并推送至 [release/v2.6](https://github.com/QQW-wang/TaskFlow/tree/release/v2.6)。请保留现有工作树及新增文件。
-- **构建产物**　`dist/TaskFlow-Mobile-3.10.apk` 是手机独立版，`frontend/dist/` 是配套电脑端页面。`dist/TaskFlow-QQ-2.1.apk` 是旧助手。构建产物均未随源码入库。
+- **项目**　[QQW-wang/TaskFlow](https://github.com/QQW-wang/TaskFlow)。当前工作树为 **3.11 离线快速添加版**，尚未推送。当前分支 `feature/android-standalone` 仍指向 `75ad622`（2.3.1）。2.4 已推送至 `release/v2.4`，2.5 和 2.6 已合并推送至 [release/v2.6](https://github.com/QQW-wang/TaskFlow/tree/release/v2.6)。请保留现有工作树及新增文件。
+- **构建产物**　`dist/TaskFlow-Mobile-3.11.apk` 是手机独立版，`frontend/dist/` 是配套电脑端页面。`dist/TaskFlow-QQ-2.1.apk` 是旧助手。构建产物均未随源码入库。
 - **核心目标**　手机独立管理任务，即使电脑关机也能从已授权的 QQ 系统通知中识别任务。当前采用本地规则，暂不接入大模型。
-- **当前进度**　3.10 手机支持 5 分钟名单内通知统计，区分空正文、待确认、自动处理、重复和监听断开。已支持离线任务、QQ 规则、日程、专注、桌面组件、加密备份和局域网双向同步。手机自动备份与自动同步默认关闭，独立设置。历史版本见 [更新记录](CHANGELOG.md)。
-- **下一步**　在 iQOO 和其他测试机上分别对照亮屏、锁屏和多聊天的实际系统通知。按[路线图](ROADMAP.md)在专用测试设备复验升级、恢复、真实局域网、跨品牌锁屏提醒与 [TF-001](KNOWN_ISSUES.md#tf-001) 的 iQOO 监听问题。
+- **当前进度**　3.11 手机和电脑快速添加支持本周、下周、中文时刻、时长和提前提醒，确认前可修改，取消保留原文。已支持离线任务、QQ 规则、日程、专注、桌面组件、加密备份和局域网双向同步。手机自动备份与自动同步默认关闭，独立设置。历史版本见 [更新记录](CHANGELOG.md)。
+- **下一步**　转入 Windows 安装交付和安卓升级验收。按[路线图](ROADMAP.md)在专用测试设备复验升级、恢复、真实局域网、跨品牌锁屏提醒与 [TF-001](KNOWN_ISSUES.md#tf-001) 的 iQOO 监听问题。
+
+## 3.11 本地交接
+
+安卓 versionCode 22，电脑 API 3.11.0，与 3.10 同签名，权限和存储结构保持不变。pytest 39 项、前端 46 项、两端构建、升级预检、Java 与 SQLite、APK 页面和电脑 Edge 回归通过。覆盖跨年、非法时间、歧义、取消保留输入和电脑端确认保存。未在真实设备或真实局域网验收。
+
+源码检查点为 dist/TaskFlow-3.11-source.zip。仅含项目源码、文档和测试，不含个人配置、签名、数据库、依赖和构建产物。未安装、发布、推送或合并。
 
 ## 3.10 本地交接
 

@@ -1,5 +1,6 @@
 // Run only against a disposable local database.
 import { chromium } from 'playwright-core'
+import { checkQuick } from './checkQuick.mjs'
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import { mkdirSync, existsSync } from 'node:fs'
@@ -69,6 +70,7 @@ try {
   await page.locator('.banner h1').getByText('课程设计').waitFor()
   await page.locator('nav button').first().click()
   const quick = page.locator('.quick input')
+  await checkQuick(page)
   for (const name of ['整理下周的读书清单', '给项目补充 README', '完成登录页适配']) {
     await quick.fill(name)
     await quick.press('Enter')
@@ -146,12 +148,12 @@ try {
   await page.getByText('恢复完成，请检查记录和同步设置').waitFor()
   assert.equal(restores, 2)
   await btn('关闭')
-  await quick.fill('今天09:00 复习异步编程 #学习 !高')
+  await quick.fill('今天09:00 复习异步编程 预计45分钟 提前10分钟提醒 #学习 !高')
   await quick.press('Enter')
   await page.getByLabel('所属项目').selectOption({ label: '课程设计' })
   await fill('开始时间', '08:00')
-  await fill('预计时长（分钟）', '45')
-  await page.getByLabel('页面内提醒').selectOption({ label: '提前 10 分钟' })
+  assert.equal(await page.getByLabel('预计时长（分钟）').inputValue(), '45')
+  assert.equal(await page.getByLabel('页面内提醒').inputValue(), '10')
   await btn('到期时')
   await btn('逾期 15 分钟')
   await page.getByPlaceholder('输入子任务后按回车').fill('整理笔记')
