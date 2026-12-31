@@ -4,8 +4,13 @@ import './theme.css'
 import { key, mobile } from './data'
 
 async function start() {
+  if (!mobile && location.hostname === '127.0.0.1' && location.hash === '#legacy') {
+    history.replaceState(null, '', location.pathname)
+    sessionStorage.setItem('tf-imported', '1')
+  }
   const ticket = /^#desktop=([\w-]{43})$/.exec(location.hash)
   if (!mobile && location.hostname === '127.0.0.1' && ticket) {
+    sessionStorage.removeItem('tf-imported')
     history.replaceState(null, '', location.pathname)
     try {
       const response = await fetch('/desktop/session', {

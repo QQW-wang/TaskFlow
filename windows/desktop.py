@@ -1,5 +1,6 @@
 """Isolated Windows service. Only the parent GUI can issue commands through stdin."""
 import asyncio
+import base64
 import msvcrt
 import os
 from pathlib import Path
@@ -12,12 +13,17 @@ import time
 from ipaddress import ip_address, ip_network
 
 ROOT = Path(__file__).resolve().parent
-DATA = Path(sys.argv[1]).resolve()
+BASE = Path(sys.argv[1]).resolve()
 os.chdir(ROOT)
-DATA.mkdir(parents=True, exist_ok=True)
-lock = (DATA / "desktop.lock").open("a+b")
+BASE.mkdir(parents=True, exist_ok=True)
+lock = (BASE / "desktop.lock").open("a+b")
 msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+active = BASE / "use-legacy"
+legacy = active.exists()
+DATA = BASE / "Legacy" if legacy else BASE
 database = DATA / "taskflow.sqlite3"
+if legacy and not database.is_file():
+    raise RuntimeError("Missing imported workspace")
 key = DATA / "secret"
 if not key.exists():
     with key.open("x", encoding="ascii") as f:
@@ -82,7 +88,7 @@ async def workspace():
 @app.post("/desktop/session", include_in_schema=False)
 async def session(payload: dict[str, str]):
     deadline = tickets.pop(payload.get("ticket", ""), 0)
-    if time.monotonic() >= deadline:
+    if legacy or time.monotonic() >= deadline:
         raise HTTPException(403)
     return JSONResponse({"access_token": create_access_token(app.state.desktop_user)},
                         headers={"Cache-Control": "no-store"})
@@ -130,9 +136,10 @@ def commands(loop, queue):
 
 
 async def main():
-    app.state.desktop_user = await workspace()
+    if not legacy:
+        app.state.desktop_user = await workspace()
     try:
-        local = await serve(app, "127.0.0.1", 18765)
+        local = await serve(app, "127.0.0.1", 18766 if legacy else 18765)
     except OSError:
         local = await serve(app, "127.0.0.1", 0)
     url = "http://127.0.0.1:%d/app/" % local[0].config.port
@@ -145,7 +152,29 @@ async def main():
             cmd = await queue.get()
             if cmd == "EXIT":
                 break
+            if cmd == "SWITCH" or cmd.startswith("IMPORT "):
+                try:
+                    if lan:
+                        raise ValueError("stop pairing before switching")
+                    if cmd.startswith("IMPORT "):
+                        from legacy import migrate
+                        path = Path(base64.b64decode(cmd[7:], validate=True).decode("utf8"))
+                        await asyncio.to_thread(migrate, path, BASE)
+                    if legacy:
+                        active.unlink()
+                    elif (BASE / "Legacy" / "taskflow.sqlite3").is_file():
+                        active.touch(exist_ok=False)
+                    else:
+                        raise ValueError("missing profile")
+                    print("SWITCHED", flush=True)
+                    break
+                except Exception:
+                    print("IMPORT_ERROR", flush=True)
+                continue
             if cmd == "OPEN":
+                if legacy:
+                    print("URL", url + "#legacy", flush=True)
+                    continue
                 now = time.monotonic()
                 for k in list(tickets):
                     if tickets[k] <= now:

@@ -52,6 +52,7 @@ def prepare():
             shutil.copyfile(file, target)
     shutil.copyfile("alembic.ini", payload / "alembic.ini")
     shutil.copyfile(source / "desktop.py", payload / "desktop.py")
+    shutil.copyfile(source / "legacy.py", payload / "legacy.py")
     for file in Path("frontend/dist").rglob("*"):
         if file.is_file() and file.suffix in {".css", ".js", ".html", ".svg"}:
             target = payload / file

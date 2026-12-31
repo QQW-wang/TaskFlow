@@ -4,6 +4,7 @@ import { Eye, EyeOff, ArrowRight, CheckCheck } from '@lucide/vue'
 import { api, key, type User } from './data'
 import Scenery from './Scenery.vue'
 const emit = defineEmits<{ login: [User] }>()
+const imported = globalThis.sessionStorage?.getItem('tf-imported') === '1'
 const email = ref(''),
   password = ref(''),
   username = ref(''),
@@ -48,7 +49,8 @@ async function submit() {
     <section>
       <form @submit.prevent="submit">
         <h1>{{ register ? '创建账号' : '欢迎回来' }}</h1>
-        <p>{{ register ? '创建你的个人任务空间' : '登录 TaskFlow，继续你的计划。' }}</p>
+        <p v-if="imported && !register">已打开迁入的旧版工作区，请使用原电脑账号登录。配对手机时请核对原账号。</p>
+        <p v-else>{{ register ? '创建你的个人任务空间' : '登录 TaskFlow，继续你的计划。' }}</p>
         <label
           >邮箱<input
             v-model="email"

@@ -14,7 +14,9 @@ class Launcher : Form {
     readonly Process child = new Process();
     readonly Label status = new Label();
     readonly ComboBox ips = new ComboBox();
-    readonly Button open = new Button(), lan = new Button(), scan = new Button();
+    readonly Button open = new Button(), lan = new Button(), scan = new Button(), profile = new Button();
+    readonly bool legacy = File.Exists(Path.Combine(data,"use-legacy"));
+    bool restart, switching;
     readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
     bool ready, closing, enabled;
     string address;
@@ -38,9 +40,12 @@ class Launcher : Form {
             }
             using (wake = new EventWaitHandle(false, EventResetMode.AutoReset, name + "-open")) {
                 try {
-                    var form = new Launcher();
-                    Application.Run(form);
-                    return form.ready ? 0 : 1;
+                    while (true) {
+                        using (var form = new Launcher()) {
+                            Application.Run(form);
+                            if (!form.restart || probe) return form.ready ? 0 : 1;
+                        }
+                    }
                 } catch (Exception e) {
                     Fail("程序启动失败，请检查安装文件和数据目录权限。\n" + e.Message);
                     return 1;
@@ -54,6 +59,29 @@ class Launcher : Form {
         Controls.Add(control);
         return control;
     }
+    void SelectProfile() {
+        string cmd = "SWITCH";
+        var imported = Path.Combine(data, "Legacy", "taskflow.sqlite3");
+        if (!legacy && !File.Exists(imported)) {
+            using (var dialog = new OpenFileDialog()) {
+                dialog.Title = "选择已关闭的旧版 .local 中的 taskflow.sqlite3 或其完整备份";
+                dialog.Filter = "TaskFlow 数据库 (*.sqlite3)|*.sqlite3";
+                dialog.RestoreDirectory = true;
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                if (MessageBox.Show(this,
+                    "请先退出旧版服务并备份整个 .local 目录。浏览器未完成或待重试的计时不会迁移。\n\n" +
+                    "将为下列文件保留原始副本，迁入其中所有账号和记录。安装版本机工作区不变。请仅选择自己的可信文件。\n\n" +
+                    dialog.FileName + "\n\n迁入后使用旧账号登录，手机需重新配对。继续？", "迁入旧版工作区",
+                    MessageBoxButtons.OKCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
+                cmd = "IMPORT " + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(dialog.FileName));
+            }
+        } else if (MessageBox.Show(this,"请先保存编辑并完成计时。将关闭当前服务，打开另一个独立工作区，是否继续？",
+                    "切换工作区",MessageBoxButtons.OKCancel) != DialogResult.OK) return;
+        switching = true;
+        scan.Enabled = lan.Enabled = profile.Enabled = open.Enabled = false;
+        status.Text = "正在检查工作区，请稍候…";
+        Send(cmd);
+    }
     Launcher() {
         Text = "TaskFlow  " + Paths.Version;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -65,20 +93,25 @@ class Launcher : Form {
         MaximizeBox = false;
         ClientSize = new Size(488,322);
         Add(new Label(),"TaskFlow",24,17,235,42).Font = new Font(Font.FontFamily,19,FontStyle.Bold);
+        string action = legacy ? "返回本机工作区" :
+            (File.Exists(Path.Combine(data,"Legacy","taskflow.sqlite3")) ? "打开旧版工作区" : "迁入旧版工作区");
+        Add(profile,action,282,17,179,36).Click += delegate { SelectProfile(); };
+        profile.Enabled = false;
         Add(status,"正在准备本机工作区…",26,68,440,29);
         Add(open,"打开工作区",26,103,215,43).Click += delegate { Send("OPEN"); };
         open.BackColor = Color.FromArgb(92,74,200);
         open.FlatStyle = FlatStyle.Flat;
         open.ForeColor = Color.White;
         Add(new Button(),"查看数据目录",254,103,207,43).Click += delegate {
-            if (Directory.Exists(data)) Process.Start("explorer.exe", "\"" + data + "\"");
+            string folder = legacy ? Path.Combine(data,"Legacy") : data;
+            if (Directory.Exists(folder)) Process.Start("explorer.exe", "\"" + folder + "\"");
         };
         Add(new Label(),"手机同步  ·  仅在可信私人网络开启",26,169,435,26);
         Add(scan,"查找地址",26,201,97,35).Click += delegate { Send("LIST"); };
         Add(ips,"",130,204,166,33).DropDownStyle = ComboBoxStyle.DropDownList;
         Add(lan,"开启局域网同步",305,201,156,35).Click += delegate {
             if (!enabled && ips.SelectedItem == null) return;
-            lan.Enabled = false;
+            profile.Enabled = lan.Enabled = false;
             Send(enabled ? "OFF" : "LAN " + ips.SelectedItem);
         };
         Add(new Label(),"关闭此窗口将停止本机服务和手机同步。",26,271,330,31);
@@ -94,6 +127,7 @@ class Launcher : Form {
             if (child.StartInfo.FileName == "" || child.HasExited) return;
             try { child.StandardInput.Close(); } catch (IOException) {}
             if (!child.WaitForExit(10000) && !child.HasExited) {
+                restart = false;
                 Fail("服务仍在完成写入，请稍后再启动。");
             }
         };
@@ -127,7 +161,7 @@ class Launcher : Form {
         var clock = Stopwatch.StartNew();
         timer.Interval = 300;
         timer.Tick += delegate {
-            if (child.HasExited || (!ready && clock.Elapsed.TotalSeconds > 75)) {
+            if ((child.HasExited && !switching) || (!ready && clock.Elapsed.TotalSeconds > 75)) {
                 Fail("本机服务无法运行。请检查磁盘空间、数据目录权限或是否有其他实例。请保留数据目录。\n" + data);
                 Close();
             } else if (wake.WaitOne(0)) {
@@ -141,7 +175,8 @@ class Launcher : Form {
             var input = new Thread(delegate() {
                 string cmd;
                 while ((cmd = Console.ReadLine()) != null && cmd != "EXIT") {
-                    if (cmd == "OPEN") BeginInvoke(new Action(open.PerformClick));
+                    if (cmd == "OPEN" || cmd == "SWITCH" || cmd.StartsWith("IMPORT "))
+                        BeginInvoke(new Action<string>(Send),cmd);
                 }
                 if (!closing) BeginInvoke(new Action(Close));
             });
@@ -153,12 +188,23 @@ class Launcher : Form {
         if (closing) return;
         if (line.StartsWith("READY ")) {
             address = line.Substring(6);
-            ready = scan.Enabled = open.Enabled = true;
-            status.Text = "仅本机可用  ·  " + address;
+            ready = scan.Enabled = open.Enabled = profile.Enabled = true;
+            status.Text = (legacy ? "旧版账号  ·  " : "仅本机可用  ·  ") + address;
             if (probe) Send("OPEN");
             else open.PerformClick();
+        } else if (line == "SWITCHED") {
+            if (probe) Console.WriteLine(line);
+            restart = true;
+            Close();
+        } else if (line == "IMPORT_ERROR") {
+            switching = false;
+            profile.Enabled = open.Enabled = scan.Enabled = true;
+            lan.Enabled = ips.SelectedItem != null;
+            status.Text = "未切换，当前工作区仍可使用";
+            if (probe) Console.WriteLine(line);
+            else Fail("请确认已退出旧版服务，选择正确的本地 TaskFlow 数据库且磁盘可用。已有迁入目录不会覆盖。");
         } else if (line.StartsWith("URL ") && address != null &&
-                   line.StartsWith("URL " + address + "#desktop=")) {
+                   (line.StartsWith("URL " + address + "#desktop=") || line == "URL " + address + "#legacy")) {
             if (probe) Console.WriteLine(line.Substring(4));
             else {
                 try { Process.Start(new ProcessStartInfo(line.Substring(4)) { UseShellExecute = true }); }
@@ -171,12 +217,12 @@ class Launcher : Form {
             else Fail("未找到私人 IPv4 地址，请连接家庭 Wi-Fi 后重试。");
             lan.Enabled = ips.Items.Count > 0;
         } else if (line == "LAN_ERROR") {
-            lan.Enabled = true;
+            profile.Enabled = lan.Enabled = true;
             Fail("同步无法启动，请检查所选网络和 8766 端口。仅本机工作区仍可使用。");
         } else if (line.StartsWith("LAN ") || line == "OFF") {
             enabled = line != "OFF";
             lan.Enabled = true;
-            scan.Enabled = ips.Enabled = !enabled;
+            profile.Enabled = scan.Enabled = ips.Enabled = !enabled;
             lan.Text = enabled ? "关闭局域网同步" : "开启局域网同步";
             status.Text = enabled ? "局域网同步已开启  ·  " + line.Substring(4) + ":8766" : "仅本机可用  ·  " + address;
         }

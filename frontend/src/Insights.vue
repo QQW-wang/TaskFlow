@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { Play, Pause, RotateCcw, Timer } from '@lucide/vue'
-import { api, day, pad, type Session, type Task } from './data'
+import { api, day, pad, mobile, type Session, type Task } from './data'
 import { report } from './planner'
 import { focusNow } from './focusNow'
 const props = defineProps<{
@@ -43,7 +43,8 @@ const focus = computed(() =>
     .filter((s) => day(s.finished_at) === day(props.now))
     .reduce((a, s) => a + s.minutes, 0),
 )
-const id = 'tf-clock-' + props.user
+const imported = !mobile && globalThis.sessionStorage?.getItem('tf-imported') === '1'
+const id = (imported ? 'tf-imported-clock-' : 'tf-clock-') + props.user
 const minutes = ref(25),
   seconds = ref(1500),
   end = ref(0),

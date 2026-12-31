@@ -2,11 +2,17 @@
 
 ## 接手摘要
 
-- **项目**　[QQW-wang/TaskFlow](https://github.com/QQW-wang/TaskFlow)。当前工作树为 **3.12 Windows 安装候选 RC1**，尚未推送。当前分支 `feature/android-standalone` 仍指向 `75ad622`（2.3.1）。2.4 已推送至 `release/v2.4`，2.5 和 2.6 已合并推送至 [release/v2.6](https://github.com/QQW-wang/TaskFlow/tree/release/v2.6)。请保留现有工作树及新增文件。
-- **构建产物**　本地 dist/TaskFlow-Mobile-3.12.apk、dist/TaskFlow-3.12.0-RC1-Setup.exe、dist/TaskFlow-3.12-SHA256.txt 和 dist/TaskFlow-3.12-source.zip。详见[安装与升级](docs/windows.md)。
+- **项目**　[QQW-wang/TaskFlow](https://github.com/QQW-wang/TaskFlow)。当前工作树为 **4.0 双端发行候选 RC1**，尚未推送。当前分支 `feature/android-standalone` 仍指向 `75ad622`（2.3.1）。2.4 已推送至 `release/v2.4`，2.5 和 2.6 已合并推送至 [release/v2.6](https://github.com/QQW-wang/TaskFlow/tree/release/v2.6)。请保留现有工作树及新增文件。
+- **构建产物**　本地 dist/TaskFlow-4.0-RC1.zip 内含手机 APK、Windows Setup、安装说明及两个包的 SHA-256。单独文件为 dist/TaskFlow-Mobile-4.0.apk、dist/TaskFlow-4.0.0-RC1-Setup.exe、dist/TaskFlow-4.0-SHA256.txt 和 dist/TaskFlow-4.0-source.zip。详见[安装与升级](docs/windows.md)。
 - **核心目标**　手机独立管理任务，即使电脑关机也能从已授权的 QQ 系统通知中识别任务。当前采用本地规则，暂不接入大模型。
-- **当前进度**　3.12 单文件安装器内置 Python、数据库迁移和网页资源，启动器支持免注册本机工作区、单实例、自动换端口和主动开启手机同步。保留离线优先、无强制联网、默认关闭手机自动同步和自动备份。
-- **下一步**　优先保留旧脚本版账号与手机配对身份，验证离线改动重连。另需按[路线图](ROADMAP.md)在专用测试机核对升级、局域网、锁屏和 QQ 监听。
+- **当前进度**　4.0 Windows 支持独立安装和旧版 SQLite 工作区迁入。迁移前备份，保留原账号和手机同步身份，重新配对后继续同步。安卓沿用原签名。保留离线优先、无强制联网、默认关闭手机自动同步和自动备份。
+- **下一步**　在其他 Windows 电脑和多品牌安卓测试机按安装说明验收，复测真实私人 Wi-Fi。另需按[路线图](ROADMAP.md)在专用测试机核对升级、局域网、锁屏和 QQ 监听。
+
+## 4.0 本地交接
+
+2026-12-27，电脑 4.0.0、Android 4.0 版本码 24。原签名、包名、权限和升级预检通过，数据库结构未变。pytest 39 项、前端 46 项、APK 内页面、Java 与 SQLite、桌面 Edge 冒烟全部通过。windows/accept.mjs 的 --fresh、默认和 --migration-only 三组通过。Windows 隔离安装验证内置 Python、限制 PATH、首启页面拦截外部请求、端口冲突、单实例、持久化、进程重启、恢复、0005 到 0006、3.12 到 4.0、卸载重装。3.11 合成旧脚本账号通过回环 TLS 和安卓 Java 存储模拟配对，双方离线修改后迁入、原账号登录、旧凭据无效、重配和同步两轮均通过，原库逐字节一致。见 [TF-010](KNOWN_ISSUES.md#tf-010)。浏览器未保存计时无法随 SQLite 迁移。隔离路径不写用户真实桌面和注册表，未验收其他 PC、系统重启、默认安装向导、真机或真实局域网。Windows 安装器未签名，可能出现 SmartScreen 提示。
+
+源码检查点为 dist/TaskFlow-4.0-source.zip，仅包含源码、构建说明、测试和文档。不含数据库、个人配置、签名、依赖和成品。未在实际用户环境安装，未发布、推送或合并。
 
 ## 3.12 本地交接
 
