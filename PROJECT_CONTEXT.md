@@ -2,11 +2,17 @@
 
 ## 接手摘要
 
-- **项目**　[QQW-wang/TaskFlow](https://github.com/QQW-wang/TaskFlow)。当前工作树为 **4.0 双端发行候选 RC1**，尚未推送。当前分支 `feature/android-standalone` 仍指向 `75ad622`（2.3.1）。2.4 已推送至 `release/v2.4`，2.5 和 2.6 已合并推送至 [release/v2.6](https://github.com/QQW-wang/TaskFlow/tree/release/v2.6)。请保留现有工作树及新增文件。
-- **构建产物**　本地 dist/TaskFlow-4.0-RC1.zip 内含手机 APK、Windows Setup、安装说明及两个包的 SHA-256。单独文件为 dist/TaskFlow-Mobile-4.0.apk、dist/TaskFlow-4.0.0-RC1-Setup.exe、dist/TaskFlow-4.0-SHA256.txt 和 dist/TaskFlow-4.0-source.zip。详见[安装与升级](docs/windows.md)。
+- **项目**　[QQW-wang/TaskFlow](https://github.com/QQW-wang/TaskFlow)。当前工作树为 **4.0 双端发行候选 RC2**，尚未推送。当前分支 `feature/android-standalone` 仍指向 `75ad622`（2.3.1）。2.4 已推送至 `release/v2.4`，2.5 和 2.6 已合并推送至 [release/v2.6](https://github.com/QQW-wang/TaskFlow/tree/release/v2.6)。请保留现有工作树及新增文件。
+- **构建产物**　dist/TaskFlow-4.0-RC2.zip 包含 Windows Setup、原 4.0 APK、中文安装说明、[离线真机验收清单](docs/device-check.html)及校验值。单独文件见 dist/TaskFlow-4.0.0-RC2-Setup.exe、dist/TaskFlow-Mobile-4.0.apk、dist/TaskFlow-4.0-RC2-SHA256.txt 和 dist/TaskFlow-4.0-RC2-source.zip。RC1 保留。
 - **核心目标**　手机独立管理任务，即使电脑关机也能从已授权的 QQ 系统通知中识别任务。当前采用本地规则，暂不接入大模型。
-- **当前进度**　4.0 Windows 支持独立安装和旧版 SQLite 工作区迁入。迁移前备份，保留原账号和手机同步身份，重新配对后继续同步。安卓沿用原签名。保留离线优先、无强制联网、默认关闭手机自动同步和自动备份。
-- **下一步**　在其他 Windows 电脑和多品牌安卓测试机按安装说明验收，复测真实私人 Wi-Fi。另需按[路线图](ROADMAP.md)在专用测试机核对升级、局域网、锁屏和 QQ 监听。
+- **当前进度**　已修复 Windows 迁入库异常时的启动问题和更新失败时的暂存文件残留。手机沿用 4.0 版本码 24，不需要重复安装。详见[安装与更新](docs/windows.md)。
+- **下一步**　按[离线清单](docs/device-check.html)先验证 01 至 05。需实测 Windows 正常向导、快捷方式及系统卸载，跨品牌安卓覆盖升级、锁屏、重启、通知监听及真实 Wi-Fi。Windows 安装器未签名。未获得公开发布授权。
+
+## 4.0 RC2 本地交接
+
+2026-12-27。RC1 的迁入库丢失、空白和损坏见 [TF-011](KNOWN_ISSUES.md#tf-011)。RC2 已在隔离目录确认三种故障下取消和返回的行为。Windows 新安装、3.12 与 RC1 升级、3.11 脚本版迁移四组通过。模拟快捷方式冲突后保留旧程序和数据，无旧暂存目录。直接升级与重装后的项目、子任务、日程、提醒和专注关联逐项相同。已回归原账号重配和两轮回环交换。没有修改 Windows 实际注册表、桌面或个人数据。
+
+pytest 39 项、旧 2.4 与 2.6 同步专项 1 项、前端 46 项通过。临时 PostgreSQL 并发、安卓 Java 和 SQLite、120 条模拟通知、APK 页面和桌面 Edge 通过。23 个旧包同签名，17 个完整预检通过，另 6 个早期版本提示权限差异，见[安卓说明](docs/android.md)。清单离线测试覆盖 320、390、1280 像素，无外部请求。未测试实体设备、真实网络或真实系统安装流程。未发布、推送或合并。
 
 ## 4.0 本地交接
 

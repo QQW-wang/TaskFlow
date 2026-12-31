@@ -3,7 +3,14 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { once } from "node:events";
@@ -16,11 +23,16 @@ const { chromium } = createRequire(
 )("playwright-core");
 const dir = mkdtempSync(resolve(".tmp", "发行 QA-"));
 const setup = join(dir, "Setup.exe");
-const release = "dist/TaskFlow-4.0.0-RC1-Setup.exe";
+const release = "dist/TaskFlow-4.0.0-RC2-Setup.exe";
+const fromRC1 = process.argv.includes("--rc1");
 const migrationOnly = process.argv.includes("--migration-only");
 const fresh = process.argv.includes("--fresh");
 copyFileSync(
-  migrationOnly || fresh ? release : "dist/TaskFlow-3.12.0-RC1-Setup.exe",
+  migrationOnly || fresh
+    ? release
+    : fromRC1
+      ? "dist/TaskFlow-4.0.0-RC1-Setup.exe"
+      : "dist/TaskFlow-3.12.0-RC1-Setup.exe",
   setup,
 );
 const home = join(dir, "TaskFlow"),
@@ -72,12 +84,17 @@ async function lifecycle() {
   await once(busy, "listening");
   const browser = await chromium.launch({ channel: "msedge", headless: true });
   let child;
-  async function start(first) {
-    child = spawn(exe, ["--probe"], options);
+  async function start(first, recovery = false) {
+    child = spawn(
+      exe,
+      recovery ? ["--probe", "--recover"] : ["--probe"],
+      options,
+    );
     child.stderr.on("data", (data) => process.stderr.write(data));
     const lines = createInterface({ input: child.stdout })[
       Symbol.asyncIterator
     ]();
+    if (recovery) assert.equal((await lines.next()).value, "RECOVERED");
     const line = (await lines.next()).value;
     if (
       !line ||
@@ -114,6 +131,44 @@ async function lifecycle() {
     assert.equal((await finished)[0], 0);
     child = null;
     await page.close();
+  }
+  async function workspaceRecords(page, seed = false) {
+    return page.evaluate(async (seed) => {
+      const call = async (path, data) => {
+        const response = await fetch("/api/v1/" + path, {
+          method: data ? "POST" : "GET",
+          headers: {
+            Authorization: "Bearer " + sessionStorage.getItem("taskflow_token"),
+            "Content-Type": "application/json",
+          },
+          body: data ? JSON.stringify(data) : undefined,
+        });
+        if (!response.ok) throw Error(path + " " + response.status);
+        return response.json();
+      };
+      if (seed) {
+        const project = await call("projects", {
+          name: "候选版验证",
+          color: "#223366",
+        });
+        const item = await call("tasks", {
+          title: "保留日程",
+          project_id: project.id,
+          planned_date: "2032-05-14",
+          due_date: "2032-05-14T13:00:00Z",
+          reminder_minutes: 30,
+          schedule: { minutes: 45, start: "12:00", alerts: [10, 0] },
+          tags: ["验收"],
+          subtasks: [{ title: "保留子任务", done: true }],
+        });
+        await call("focus", {
+          task_id: item.id,
+          minutes: 18,
+          session_id: crypto.randomUUID().replaceAll("-", ""),
+        });
+      }
+      return (await call("backups/current")).records;
+    }, seed);
   }
   try {
     let page = await start(true);
@@ -154,41 +209,66 @@ async function lifecycle() {
       return [state.enabled, blocked, add, stale, restore, count];
     });
     assert.deepEqual(results, [false, 409, 201, 409, 200, 1]);
+    const beforeUpgrade = fromRC1 ? await workspaceRecords(page, true) : null;
+    if (fromRC1) assert.equal(beforeUpgrade.length, 4);
     console.log(
       "First launch, offline UI, port fallback, single instance, session replay, disabled LAN and restore OK",
     );
     await close(page);
     busy.close();
     // Recreate the old schema with the bundled migration and synthetic data only.
-    execFileSync(
-      python,
-      [
-        "-I",
-        "-B",
-        "-c",
-        "import os,sys; os.environ['DATABASE_URL']='sqlite+aiosqlite:///'+sys.argv[1]; from alembic import command; from alembic.config import Config; command.downgrade(Config('alembic.ini'),'0005_backups')",
-        db.replaceAll("\\", "/"),
-      ],
-      { ...options, cwd: program },
-    );
+    if (!fromRC1)
+      execFileSync(
+        python,
+        [
+          "-I",
+          "-B",
+          "-c",
+          "import os,sys; os.environ['DATABASE_URL']='sqlite+aiosqlite:///'+sys.argv[1]; from alembic import command; from alembic.config import Config; command.downgrade(Config('alembic.ini'),'0005_backups')",
+          db.replaceAll("\\", "/"),
+        ],
+        { ...options, cwd: program },
+      );
     const bytes = readFileSync(db);
     assert(bytes.length > 0);
     assert.equal(
       readFileSync(join(program, "version.txt"), "ascii"),
-      fresh ? "4.0.0" : "3.12.0",
+      fresh || fromRC1 ? "4.0.0" : "3.12.0",
     );
     copyFileSync(release, setup);
+    if (fromRC1) {
+      // Registration fails if an unrelated directory occupies the shortcut path.
+      const shortcut = join(home, "TaskFlow.lnk");
+      const { renameSync, rmdirSync } = await import("node:fs");
+      const savedExe = readFileSync(exe);
+      renameSync(shortcut, shortcut + ".saved");
+      mkdirSync(shortcut);
+      assert.throws(() => install());
+      assert.deepEqual(readFileSync(exe), savedExe);
+      assert.deepEqual(readFileSync(db), bytes);
+      assert(!readdirSync(home).some((n) => /^(stage|old)-/.test(n)));
+      rmdirSync(shortcut);
+      renameSync(shortcut + ".saved", shortcut);
+      console.log(
+        "Shortcut collision: prior program and database retained, no staged files",
+      );
+    }
     install();
     assert.deepEqual(readFileSync(db), bytes);
     assert.equal(readFileSync(join(program, "version.txt"), "ascii"), "4.0.0");
     page = await start(false);
     await page.locator(".task strong").getByText(task).waitFor();
+    if (fromRC1) assert.deepEqual(await workspaceRecords(page), beforeUpgrade);
     await close(page);
     const snapshots = readdirSync(join(home, "Data")).filter((n) =>
       n.startsWith("pre-upgrade-"),
     );
-    assert.equal(snapshots.length, 1);
-    console.log("0005 -> 0006, pre-migration snapshot and existing task OK");
+    assert.equal(snapshots.length, fromRC1 ? 0 : 1);
+    console.log(
+      fromRC1
+        ? "RC1 current schema, projects, task schedules, reminders, subtasks and focus links intact"
+        : "0005 -> 0006, pre-migration snapshot and existing task OK",
+    );
     const saved = readFileSync(db);
     install("--uninstall");
     assert(!existsSync(exe) && !existsSync(join(home, "TaskFlow.lnk")));
@@ -196,11 +276,43 @@ async function lifecycle() {
     install();
     page = await start(false);
     await page.locator(".task strong").getByText(task).waitFor();
+    if (fromRC1) assert.deepEqual(await workspaceRecords(page), beforeUpgrade);
     await close(page);
     await checkGateway();
+    if (fresh) {
+      const folder = join(home, "Data", "Legacy"),
+        marker = join(home, "Data", "use-legacy");
+      mkdirSync(folder);
+      const oldDb = join(folder, "taskflow.sqlite3");
+      const backup = join(folder, "before-import.sqlite3");
+      writeFileSync(backup, "synthetic backup");
+      for (const input of [null, "", "invalid SQLite fixture"]) {
+        if (input !== null) writeFileSync(oldDb, input);
+        writeFileSync(marker, "");
+        const declined = spawn(exe, ["--probe"], options);
+        assert.equal((await once(declined, "exit"))[0], 1);
+        assert(existsSync(marker));
+        page = await start(false, true);
+        await page.locator(".task strong").getByText(task).waitFor();
+        await close(page);
+        assert(!existsSync(marker));
+        assert.equal(
+          existsSync(oldDb) ? readFileSync(oldDb, "utf8") : null,
+          input,
+        );
+        assert.equal(readFileSync(backup, "utf8"), "synthetic backup");
+      }
+      console.log(
+        "Missing, empty and damaged imports: declined and confirmed recovery OK, original bytes unchanged",
+      );
+    }
     install("--uninstall");
     console.log(
-      (fresh ? "4.0 fresh install and repair" : "3.12 -> 4.0 upgrade") +
+      (fresh
+        ? "4.0 fresh install and repair"
+        : fromRC1
+          ? "RC1 -> RC2 upgrade"
+          : "3.12 -> 4.0 upgrade") +
         ", exit/restart, uninstall, reinstall and data retention OK",
     );
   } finally {

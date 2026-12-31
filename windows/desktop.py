@@ -1,6 +1,7 @@
 """Isolated Windows service. Only the parent GUI can issue commands through stdin."""
 import asyncio
 import base64
+from contextlib import closing
 import msvcrt
 import os
 from pathlib import Path
@@ -22,8 +23,15 @@ active = BASE / "use-legacy"
 legacy = active.exists()
 DATA = BASE / "Legacy" if legacy else BASE
 database = DATA / "taskflow.sqlite3"
-if legacy and not database.is_file():
-    raise RuntimeError("Missing imported workspace")
+if legacy:
+    # A missing/truncated imported DB must never be initialized as an empty account store.
+    if not database.is_file() or not database.stat().st_size:
+        raise RuntimeError("Missing imported workspace")
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as check:
+        check.execute("PRAGMA trusted_schema=OFF")
+        if (check.execute("PRAGMA quick_check(1)").fetchone() != ("ok",)
+                or not check.execute("SELECT id FROM users WHERE is_active=1").fetchone()):
+            raise RuntimeError("Imported workspace unavailable")
 key = DATA / "secret"
 if not key.exists():
     with key.open("x", encoding="ascii") as f:

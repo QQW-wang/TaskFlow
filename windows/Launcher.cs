@@ -10,13 +10,14 @@ class Launcher : Form {
     static readonly bool portable = File.Exists(Path.Combine(Paths.Here, "portable.flag"));
     static readonly string data = Path.Combine(portable ? home : Path.Combine(Paths.Local, "TaskFlow"), "Data");
     static EventWaitHandle wake;
-    static bool probe;
+    static bool probe, recoverProbe;
     readonly Process child = new Process();
     readonly Label status = new Label();
     readonly ComboBox ips = new ComboBox();
     readonly Button open = new Button(), lan = new Button(), scan = new Button(), profile = new Button();
     readonly bool legacy = File.Exists(Path.Combine(data,"use-legacy"));
-    bool restart, switching;
+    bool restart;
+    volatile bool outputEnded;
     readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
     bool ready, closing, enabled;
     string address;
@@ -27,6 +28,7 @@ class Launcher : Form {
     [STAThread]
     static int Main(string[] args) {
         probe = portable && Array.IndexOf(args, "--probe") >= 0;
+        recoverProbe = probe && Array.IndexOf(args, "--recover") >= 0;
         Application.EnableVisualStyles();
         string name = Paths.MutexName(home);
         bool first;
@@ -43,7 +45,7 @@ class Launcher : Form {
                     while (true) {
                         using (var form = new Launcher()) {
                             Application.Run(form);
-                            if (!form.restart || probe) return form.ready ? 0 : 1;
+                            if (!form.restart || (probe && !recoverProbe)) return form.ready ? 0 : 1;
                         }
                     }
                 } catch (Exception e) {
@@ -77,7 +79,6 @@ class Launcher : Form {
             }
         } else if (MessageBox.Show(this,"请先保存编辑并完成计时。将关闭当前服务，打开另一个独立工作区，是否继续？",
                     "切换工作区",MessageBoxButtons.OKCancel) != DialogResult.OK) return;
-        switching = true;
         scan.Enabled = lan.Enabled = profile.Enabled = open.Enabled = false;
         status.Text = "正在检查工作区，请稍候…";
         Send(cmd);
@@ -136,6 +137,27 @@ class Launcher : Form {
         if (closing || !ready) return;
         try { child.StandardInput.WriteLine(line); } catch (IOException) { Close(); }
     }
+    void ServiceStopped() {
+        timer.Stop();
+        if (legacy && !ready && child.HasExited) {
+            bool back = probe ? recoverProbe : MessageBox.Show(this,
+                "旧版工作区无法打开。是否返回本机工作区？\n\n只会切换启动选择，不会删除、重建或覆盖旧版数据库和备份。\n" + data,
+                "TaskFlow 工作区恢复", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+            if (back) {
+                try {
+                    File.Delete(Path.Combine(data,"use-legacy"));
+                    restart = true;
+                    if (probe) Console.WriteLine("RECOVERED");
+                } catch (Exception) {
+                    Fail("无法切换工作区，请检查数据目录的写入权限。");
+                }
+            }
+        } else {
+            Fail("本机服务无法运行。请检查磁盘空间、数据目录权限或是否有其他实例。请保留数据目录。\n" + data);
+        }
+        Close();
+    }
     void Start() {
         var info = child.StartInfo;
         info.FileName = Path.Combine(Paths.Here, "python", "python.exe");
@@ -145,7 +167,8 @@ class Launcher : Form {
         info.CreateNoWindow = true;
         info.RedirectStandardInput = info.RedirectStandardOutput = info.RedirectStandardError = true;
         child.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e) {
-            if (e.Data != null && !closing) BeginInvoke(new Action<string>(Receive), e.Data);
+            if (e.Data == null) outputEnded = true;
+            else if (!closing) BeginInvoke(new Action<string>(Receive), e.Data);
         };
         child.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) {
             if (probe && e.Data != null) Console.Error.WriteLine(e.Data);
@@ -161,9 +184,8 @@ class Launcher : Form {
         var clock = Stopwatch.StartNew();
         timer.Interval = 300;
         timer.Tick += delegate {
-            if ((child.HasExited && !switching) || (!ready && clock.Elapsed.TotalSeconds > 75)) {
-                Fail("本机服务无法运行。请检查磁盘空间、数据目录权限或是否有其他实例。请保留数据目录。\n" + data);
-                Close();
+            if ((child.HasExited && outputEnded) || (!ready && clock.Elapsed.TotalSeconds > 75)) {
+                ServiceStopped();
             } else if (wake.WaitOne(0)) {
                 WindowState = FormWindowState.Normal;
                 Activate();
@@ -171,7 +193,7 @@ class Launcher : Form {
             }
         };
         timer.Start();
-        if (probe) {
+        if (probe && !(legacy && recoverProbe)) {
             var input = new Thread(delegate() {
                 string cmd;
                 while ((cmd = Console.ReadLine()) != null && cmd != "EXIT") {
@@ -197,7 +219,6 @@ class Launcher : Form {
             restart = true;
             Close();
         } else if (line == "IMPORT_ERROR") {
-            switching = false;
             profile.Enabled = open.Enabled = scan.Enabled = true;
             lan.Enabled = ips.SelectedItem != null;
             status.Text = "未切换，当前工作区仍可使用";

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'">
+<title>TaskFlow 4.0 · 真机验收</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:800px;background:#f5f6fb;color:#19223d;font:16px/1.7 system-ui,"Microsoft YaHei",sans-serif;padding:24px 16px 56px}
+small,summary{color:#5345b7;font-weight:700}h1{font-size:30px;margin:6px 0}h2{font-size:20px;margin:26px 0 10px}p{margin:8px 0}
+section,aside{background:white;border:1px solid #e0e3f0;padding:16px 19px;border-radius:16px;margin-bottom:12px}
+aside{background:#fff6df;border-color:#eddaac}header{position:sticky;top:0;background:#f5f6fb;padding:10px 0}
+progress{width:100%;height:10px;accent-color:#6250d5;display:block;margin-top:5px}
+h3{font-size:17px;margin:0}section p:last-of-type{color:#1c6359}
+select,button,textarea{font:inherit;border:1px solid #cacde2;background:white;border-radius:9px;color:inherit;padding:6px 10px}
+select{min-width:130px}button{background:#5445bc;color:white;border:none;padding:9px 18px;cursor:pointer}textarea{width:100%;margin:10px 0;resize:vertical}
+section[data-result="通过"]{border-left:5px solid #19785f}section[data-result="异常"]{border-left:5px solid #c44620}
+@media print{header{position:static}section{break-inside:avoid}button{display:none}}
+</style>
+<small>TaskFlow　/　4.0 RC2　/　离线验收</small>
+<h1>手机与电脑真机检查</h1>
+<p>先做 01 至 05。后续项目按设备和使用场景选择。已有 RC1 手机包可直接测试，安卓包没有变化。Windows 请用 RC2。</p>
+<aside><b>先保留数据</b><p>有旧数据时，先在两端进入「数据安全中心 → 备份与恢复 → 加密导出」。把备份放在应用外，尝试「导入备份 → 解密并预览」，核对数量后取消。备份不成功就先停止更新。不要卸载手机旧版、清除存储或完整替换数据。</p>
+<p>同步只用同属你的两端，最好使用专用测试设备。首次合并会传输现有工作数据，真实工作区不适合做破坏性测试。先暂停自动同步，测试后恢复原设置。</p></aside>
+<header><b id="status">选择每项结果</b><progress value="0" max="10"></progress></header>
+<h2>优先检查</h2>
+<section><h3>01　安卓安装与离线启动</h3>
+<p>新机打开 APK。旧版可从「我的 → 数据安全中心 → 设备诊断 → 选择新版安装包」选 APK，核对来源和版本后升级。若签名不一致，立即停止。断网创建「验收甲」，退出再打开。</p>
+<p>应看到旧任务、项目、专注记录和一条「验收甲」。无需登录。恢复网络。</p></section>
+<section><h3>02　Windows 安装和重启</h3>
+<p>退出旧启动器。核对来源和 SHA-256 后双击 RC2 Setup，安装程序未签名，无法确认来源时请取消，勿关闭系统防护。断网从桌面打开，创建「验收乙」，再从开始菜单打开一次。点启动窗口的「退出」，重启电脑后再打开。</p>
+<p>应只运行一个启动器，默认浏览器可打开工作区。「验收乙」仍在，局域网默认关闭。旧脚本用户请先按安装说明迁入原账号，再继续配对。</p></section>
+<section><h3>03　首次配对与双向同步</h3>
+<p>两端接入同一可信私人 Wi-Fi。电脑启动窗口点「查找地址」，选同网的 IPv4，点「开启局域网同步」。电脑工作区点「跨端同步 → 生成手机配对码」。手机「我的 → 跨端同步」粘贴配对码，核对账号，点「确认合并并同步」。已配对可直接点「检查电脑连接」和「立即同步」。</p>
+<p>两端「全部任务」应各有一条甲和乙。若看到其他账号或意外冲突，停下核对，勿重置手机。</p></section>
+<section><h3>04　离线修改与重复同步</h3>
+<p>手机断网，将甲改为「甲手机改」。电脑将乙改为「乙电脑改」。手机恢复 Wi-Fi，手动同步两次。电脑等待约 5 秒后查看。</p>
+<p>两端都应保留两项修改，每项只有一条。记录缺失、重复或未提示就覆盖都应报异常。</p></section>
+<section><h3>05　锁屏提醒和延后</h3>
+<p>手机在「我的」开启系统任务提醒，允许通知。新建「锁屏验收」，截止设为 5 分钟后，选「到期时」，不添加其他提醒。锁屏等待，记录实际时间。通知上点「10 分钟后」，第二次收到后点「完成」。</p>
+<p>应先后收到两次通知，延后期间不重复，完成后任务出现在「已完成」。若晚到或解锁才出现，记下计划时间、实际时间和省电模式，先保留原设置。</p></section>
+<h2>按场景补测</h2>
+<section><h3>06　同一条任务冲突</h3>
+<p>确认两端已同步，手机断网。两端分别把同一条「甲手机改」改成「甲手机终稿」和「甲电脑终稿」。联网后同步，选「保留手机版本 → 确认选择并同步」，再同步一次。</p>
+<p>应先提示冲突，再按选择保留唯一一条「甲手机终稿」。只用测试任务。</p></section>
+<section><h3>07　QQ 授权和多聊天</h3>
+<p>仅在愿意授予通知使用权的测试机上做。「QQ 收件箱 → 连接设置」选逐条确认，添加两个测试聊天并保存。确认「监听已连接」，点「开始 5 分钟诊断」。锁屏后让两处各产生一条能在通知栏看到正文的新通知，例如「请明天下午三点提交测试甲」「请后天上午九点开测试乙会议」。</p>
+<p>待确认应各有一条。若超时，等 10 秒后点一次「修复监听」。记下连接状态、通知栏是否有正文和诊断计数。结束后恢复原名单及权限。</p></section>
+<section><h3>08　备份文件跨设备预览</h3>
+<p>在测试手机加密导出，使用私人方式把文件复制到测试电脑，点「数据安全中心 → 导入备份」。先输错一次密码，再用正确密码解密预览，核对项目、任务和专注数量，点「取消」。</p>
+<p>错误密码不能恢复，正确密码能预览，取消后两端记录不变。无需提交恢复。</p></section>
+<section><h3>09　手机重启与桌面组件</h3>
+<p>把计划日期为今天的「组件验收」加入手机，在桌面添加「TaskFlow · 今日任务」。重启手机并解锁，点组件打开任务。若已启用 QQ，复查监听状态。</p>
+<p>组件应显示今日任务并能跳转，重启后记录保留。记录组件空白或监听掉线的品牌和系统版本。</p></section>
+<section><h3>10　Windows 系统卸载与重装</h3>
+<p>仅限独立测试电脑且有可读备份。关闭启动器，从 Windows 设置的「应用」卸载 TaskFlow，再安装相同 RC2 包，打开原工作区。</p>
+<p>卸载后原快捷方式消失，重装后「验收乙」或改名后的任务仍在。不要删除数据目录。</p></section>
+<h2>给开发者的结果</h2>
+<p>本页不联网。选择结果后复制下方摘要，关闭页面前请自行保存。只需补充机型、系统版本、异常编号和实际表现。请勿提供配对码、密码、聊天内容、真实备份或密钥。</p>
+<textarea id="report" rows="7" readonly aria-label="验收结果"></textarea>
+<button type="button" id="copy">复制验收结果</button> <span id="feedback" role="status"></span>
+<script>
+const rows=[...document.querySelectorAll('section')],results=['未测','通过','异常','不适用']
+const report=document.querySelector('#report'),bar=document.querySelector('progress')
+function render(){
+ const counts=results.map(r=>rows.filter(s=>s.dataset.result===r).length)
+ const summary=results.map((r,i)=>r+' '+counts[i]).join('　')
+ bar.max=rows.length;bar.value=rows.length-counts[0]
+ document.querySelector('#status').textContent=summary
+ report.value=['TaskFlow 4.0 RC2',summary,...rows.map(s=>s.querySelector('h3').textContent+'　'+s.dataset.result),'机型与系统版本','异常编号、时间与表现'].join('\n')
+ document.querySelector('#feedback').textContent=''
+}
+for(const row of rows){
+ const select=document.createElement('select')
+ select.setAttribute('aria-label',row.querySelector('h3').textContent)
+ for(const r of results)select.add(new Option(r,r))
+ row.append(select);row.dataset.result=select.value
+ select.onchange=()=>{row.dataset.result=select.value;render()}
+}
+render()
+document.querySelector('#copy').onclick=async()=>{
+ let message='已复制'
+ try{await navigator.clipboard.writeText(report.value)}catch{report.focus();report.select();message='已选中，请手动复制'}
+ document.querySelector('#feedback').textContent=message
+}
+</script>
+</html>

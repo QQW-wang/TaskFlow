@@ -18,7 +18,7 @@ work = Path(tempfile.mkdtemp(prefix="win-", dir=tmp))
 payload = work / "program"
 runtime = payload / "python"
 source = root / "windows"
-output = root / "dist" / ("TaskFlow-" + __version__ + "-RC1-Setup.exe")
+output = root / "dist" / ("TaskFlow-" + __version__ + "-RC2-Setup.exe")
 compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
 
 

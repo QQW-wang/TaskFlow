@@ -96,13 +96,19 @@ class Setup {
             File.WriteAllLines(Path.Combine(staging,marker),zip.Entries.Select(e=>e.FullName)
                 .Concat(portable ? new[]{"portable.flag"} : new string[0]));
         }
-        if (update) Directory.Move(program,previous);
+        bool movedPrevious = false, installed = false;
         try {
+            if (update) {
+                Directory.Move(program,previous);
+                movedPrevious = true;
+            }
             Directory.Move(staging,program);
+            installed = true;
             Register();
         } catch {
-            if (Directory.Exists(program)) Directory.Move(program,staging);
-            if (update) Directory.Move(previous,program);
+            if (installed) Directory.Move(program,staging);
+            if (movedPrevious) Directory.Move(previous,program);
+            if (Directory.Exists(staging)) Clean(staging);
             throw;
         }
         if (update) Clean(previous);
