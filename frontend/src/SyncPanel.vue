@@ -293,8 +293,7 @@ function detail(c: Conflict, side: 'phone' | 'pc') {
       </template>
       <form v-else @submit.prevent="pair">
         <p>
-          电脑运行
-          start-phone.cmd，登录后打开「跨端同步」。用手机离线扫码工具复制二维码中的文字，粘贴到下方。
+          在电脑 TaskFlow 启动窗口开启局域网同步，再打开「跨端同步」。用手机离线扫码工具复制二维码中的文字，粘贴到下方。
         </p>
         <label>
           电脑配对码
@@ -315,7 +314,7 @@ function detail(c: Conflict, side: 'phone' | 'pc') {
     </template>
     <template v-else-if="state">
       <p v-if="!state.enabled">
-        请关闭普通启动窗口，双击 start-phone.cmd，选择与手机同一网络的 IPv4 地址后重新登录。
+        请在 TaskFlow 启动窗口选择与手机同一网络的地址，点「开启局域网同步」，再重新打开此面板。源码版请用 start-phone.cmd 启动。
       </p>
       <template v-else>
         <p>在安卓独立版打开「我的 → 跨端同步」。每个账号可连接一台手机，配对成功会替换原设备。</p>

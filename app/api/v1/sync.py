@@ -43,7 +43,7 @@ async def status(db: DbSession, user: CurrentUser):
 @router.post("/pair")
 async def invite(db: DbSession, user: CurrentUser, response: Response):
     if not os.getenv("TF_MOBILE_PIN"):
-        raise HTTPException(409, "请使用 start-phone.cmd 启动电脑端")
+        raise HTTPException(409, "请在电脑启动窗口开启局域网同步，源码版请使用 start-phone.cmd")
     link = await db.get(SyncLink, user.id) or SyncLink(owner_id=user.id)
     secret = secrets.token_urlsafe(32)
     link.invite = hashed(secret)

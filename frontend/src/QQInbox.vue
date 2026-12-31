@@ -394,7 +394,7 @@ watch(tab, () => {
           运行 qq-assistant.cmd，粘贴 Windows 配对码，核对接收账号与来源后输入 Y。
         </p>
         <p v-else>
-          使用 start-phone.cmd 启动服务。在同一私人 Wi-Fi
+          在电脑启动窗口开启局域网同步，源码版用 start-phone.cmd。在同一私人 Wi-Fi
           下打开安卓助手，粘贴配对码并授权通知使用权。
         </p>
         <small v-if="settings?.devices[d.id]">
